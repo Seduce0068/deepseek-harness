@@ -105,6 +105,8 @@ export class SessionManager {
    *  same store so history-baseline seeding and frames converge on one row set. */
   private readonly projectionStores = new Map<SessionId, ProjectionValueStore>()
   private summaries: SessionSummary[] = []
+  /** Opaque cursor from the last list response; undefined selects full mode. */
+  private listCursor: string | undefined
   private listState: 'idle' | 'loading' | 'error' = 'idle'
   /** Arrival phase; the pending → ready edge fires on the first successful pull (see SessionListPhase). */
   private listPhase: SessionListPhase = 'pending'
@@ -402,12 +404,19 @@ export class SessionManager {
     this.notifier.markDirty()
     this.listInflight = (async () => {
       try {
-        const result = await this.remote.session.list({})
+        const result = await this.remote.session.list(
+          this.listCursor === undefined ? {} : { cursor: this.listCursor },
+        )
         if (this.listMutations !== mutations) return
         if (result.ok) {
-          const baseline: SessionSummary[] = this.listPhase === 'pending'
-            ? [...result.value.items]
-            : mergeOrderedBaseline(established, result.value.items, summary => summary.sessionId)
+          const delta = typeof result.value.protocolVersion === 'number'
+          this.listCursor = delta ? result.value.nextCursor : undefined
+          const rows = result.value.items
+          const baseline: SessionSummary[] = delta
+            ? applyListDelta(established, rows, result.value.removed)
+            : this.listPhase === 'pending'
+              ? [...rows]
+              : mergeOrderedBaseline(established, rows, summary => summary.sessionId)
           // A removal supersedes running observed in the pull, including after re-addition.
           const removedSincePull = new Set<SessionId>()
           for (const mutation of mutations) {
@@ -738,6 +747,7 @@ export class SessionManager {
    */
   handleConnected(): void {
     for (const store of this.projectionStores.values()) store.clear()
+    this.listCursor = undefined
     this.listMutations = null
     this.listInflight = null
     void this.refreshList()
@@ -856,4 +866,18 @@ function applyMutation(summaries: readonly SessionSummary[], mutation: SessionLi
 /** Temporary source-plane bridge while the Host contract and client project build independently. */
 function workspaceAttachSessionId(error: RemoteFailure): SessionId | undefined {
   return error.code === 'session/workspace-attach-failed' ? error.details.sessionId : undefined
+}
+
+/** Apply an authorized list delta to the retained full baseline. */
+function applyListDelta(
+  established: readonly SessionSummary[],
+  changed: readonly SessionSummary[],
+  removed: readonly SessionId[] | undefined,
+): SessionSummary[] {
+  const byId = new Map(changed.map(row => [row.sessionId, row]))
+  const gone = new Set(removed ?? [])
+  const next = established.filter(row => !gone.has(row.sessionId)).map(row => byId.get(row.sessionId) ?? row)
+  const known = new Set(next.map(row => row.sessionId))
+  for (const row of changed) if (!known.has(row.sessionId)) next.push(row)
+  return next
 }

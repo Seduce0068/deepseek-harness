@@ -243,6 +243,12 @@ export interface SessionListRequest {
 /** Session list response value. */
 export interface SessionListValue {
   readonly items: readonly SessionSummary[]
+  /** Opaque token for the next delta read; omitted on the initial full read. */
+  readonly nextCursor?: string
+  /** Session ids removed since the prior snapshot; omitted on the full read. */
+  readonly removed?: readonly SessionId[]
+  /** Protocol generation; clients without it treat the response as a full list. */
+  readonly protocolVersion?: number
 }
 
 /** Session search request. */

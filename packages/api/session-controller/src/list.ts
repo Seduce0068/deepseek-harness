@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { SessionQueryError, type SessionRecord, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
@@ -23,6 +24,18 @@ import type {
 const SEARCH_PROVIDER_CALL_LIMIT = 100
 const SESSION_SEARCH_QUERY_MAX_CHARS = 500
 const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
+
+/** Compare authoritative row fields; volatile projections are excluded. */
+function sameListRow(left: SessionSummary, right: SessionSummary): boolean {
+  return left.updatedAt === right.updatedAt
+    && left.running === right.running
+    && left.agentAvailable === right.agentAvailable
+    && left.formatStatus === right.formatStatus
+    && left.blank === right.blank
+    && left.parentSessionId === right.parentSessionId
+    && left.origin === right.origin
+    && left.cwd === right.cwd
+}
 
 const imageLimitsSchema = z.object({
   maxImageBytes: z.number().int().positive(),
@@ -52,6 +65,8 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
 
 /** Owns list projection registration, bounded cold summaries, and authorized search. */
 export class ApiSessionList {
+  /** Prior authorized snapshots keyed by opaque cursor, owned by this service. */
+  private readonly listSnapshots = new Map<string, readonly SessionSummary[]>()
   /**
    * @param ctx - Host context carrying Session, query, persistence, and projection services.
    * @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
@@ -108,7 +123,7 @@ export class ApiSessionList {
    * @param signal - optional cancellation for persistence reads and summary generation.
    * @returns visible Session summaries ordered by activity.
    */
-  async list(signal?: AbortSignal): Promise<SessionSummary[]> {
+  async list(signal?: AbortSignal): Promise<readonly SessionSummary[]> {
     signal?.throwIfAborted()
     const records = await this.ctx.sessionQuery.listSessions(signal)
     signal?.throwIfAborted()
@@ -141,6 +156,43 @@ export class ApiSessionList {
     signal?.throwIfAborted()
     items.sort((left, right) => right.updatedAt - left.updatedAt)
     return items
+  }
+
+  /**
+   * Read a full authorized snapshot or one delta from a prior cursor.
+   * @param request - cursor selects delta mode; omission returns the full snapshot.
+   * @param signal - cancellation for persistence reads and summary generation.
+   * @returns authorized rows, next cursor, removals, and protocol generation.
+   */
+  async listDelta(
+    request: { readonly cursor?: string },
+    signal: AbortSignal,
+  ): Promise<{
+    readonly items: readonly SessionSummary[]
+    readonly nextCursor: string
+    readonly removed?: readonly SessionId[]
+    readonly protocolVersion: number
+  }> {
+    const items = await this.list(signal)
+    const visible = items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId }))
+    const cursor = request.cursor
+    const previous = cursor === undefined ? undefined : this.listSnapshots.get(cursor)
+    if (previous !== undefined && cursor !== undefined) this.listSnapshots.delete(cursor)
+    const nextCursor = randomUUID()
+    this.listSnapshots.set(nextCursor, visible)
+    if (previous === undefined) {
+      return { items: visible, nextCursor, protocolVersion: 1 }
+    }
+    const before = new Map(previous.map(item => [item.sessionId, item]))
+    const after = new Map(visible.map(item => [item.sessionId, item]))
+    const changed = visible.filter((item) => {
+      const prior = before.get(item.sessionId)
+      return prior === undefined || !sameListRow(prior, item)
+    })
+    const removed = previous
+      .map(item => item.sessionId)
+      .filter(id => !after.has(id))
+    return { items: changed, nextCursor, removed, protocolVersion: 1 }
   }
 
   private summarizeCold({ header, formatStatus }: SessionRecord): SessionSummary {

@@ -247,14 +247,13 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * Read all visible Session rows without resuming an Agent.
-   * @param _request - reserved empty list request.
+   * @param request - optional cursor for a delta read; omission returns the full snapshot.
    * @param signal - cancellation for persistence reads and summary generation.
-   * @returns visible Session summaries ordered by activity.
+   * @returns visible Session summaries or a delta with its next cursor.
    */
   @Remote('list')
-  async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue> {
-    const items = await this.listState.list(signal)
-    return { items: items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
+  async list(request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue> {
+    return this.listState.listDelta(request, signal)
   }
 
   /**
