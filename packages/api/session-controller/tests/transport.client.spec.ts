@@ -587,7 +587,10 @@ describe('Session Client stream adapters', () => {
 
     expect(remote.followRequests).toEqual([
       { address: ADDRESS, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
-      { address: ADDRESS, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      {
+        address: ADDRESS, activate: true, assistantStream: true,
+        maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 }, throughSeq: 2,
+      },
     ])
     expect(remote.pageRequests).toEqual([])
     expect(changes.map(change => change.type)).toEqual(['replace', 'append', 'replace'])
@@ -618,7 +621,7 @@ describe('Session Client stream adapters', () => {
     await vi.waitFor(() => { expect(remote.followRequests).toHaveLength(2) })
     expect(remote.followRequests).toEqual([
       { address: ADDRESS, activate: true, assistantStream: true },
-      { address: ADDRESS, activate: true, assistantStream: true },
+      { address: ADDRESS, activate: true, assistantStream: true, throughSeq: 0 },
     ])
     expect(remote.pageRequests).toEqual([])
     await stream.dispose()
@@ -723,4 +726,23 @@ describe('Session Client stream adapters', () => {
     expect(failed).not.toHaveBeenCalled()
     await after.dispose()
   })
+  it('passes throughSeq to follow and pins a resumed opening', async () => {
+    const baseline = { revision: 0 }
+    const remote = new ScriptedSessionRemote([
+      { frames: [snapshot(5, [entry(5)], false, baseline)], hold: true },
+      { frames: [snapshot(5, [entry(5)], false, baseline)], hold: true },
+    ], [])
+    const changes: SessionJournalChange[] = []
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+      publish: (change) => { changes.push(change) },
+      failed: vi.fn(),
+    })
+
+    await stream.open({ throughSeq: 5 })
+    expect(remote.followRequests[0]).toMatchObject({ throughSeq: 5 })
+    expect(changes[0]).toMatchObject({ type: 'replace', page: { records: [entry(5)] } })
+
+    await stream.dispose()
+  })
+
 })

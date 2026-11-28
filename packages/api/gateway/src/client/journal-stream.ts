@@ -55,7 +55,7 @@ export interface RemoteStreamFactory {
 }
 
 /** Domain publication and cursor operations for one addressed journal stream. */
-export interface RemoteJournalStreamOptions<Page, Entry, Cursor, Notification = never> {
+export interface RemoteJournalStreamOptions<Page, Entry, Cursor, Notification = never, PageRequest = void> {
   /** Diagnostic stream name used in protocol failures. */
   readonly name: string
   /** Cursor representing a journal with no entries. */
@@ -76,6 +76,8 @@ export interface RemoteJournalStreamOptions<Page, Entry, Cursor, Notification = 
   readonly publish: (change: RemoteJournalChange<Page, Entry, Notification>) => void
   /** Observe a retryable carrier loss before reconnection. */
   readonly carrierFailed?: (error: RemoteStreamCarrierFailure) => void
+  /** Derive the request for a reopened generation from the initial request and current cursor. */
+  readonly resumeRequest?: (request: PageRequest, cursor: Cursor) => PageRequest
   /** Publish a terminal stream, page, or protocol failure after opening. */
   readonly failed: (error: unknown) => void
 }
@@ -110,11 +112,16 @@ export abstract class RemoteJournalStream<
    */
   protected constructor(
     remote: RemoteStreamFactory,
-    private readonly options: RemoteJournalStreamOptions<Page, Entry, Cursor, Notification>,
+    private readonly options: RemoteJournalStreamOptions<Page, Entry, Cursor, Notification, PageRequest>,
   ) {
     this.stream = remote.$stream<RemoteJournalFrame<Entry, Cursor, Page, Notification>>({
       name: options.name,
-      open: signal => this.follow(this.initialRequest, signal),
+      open: signal => this.follow(
+        this.options.resumeRequest === undefined || !this.hasResumeCursor || this.resumeCursor === undefined
+          ? this.initialRequest
+          : this.options.resumeRequest(this.initialRequest, this.resumeCursor),
+        signal,
+      ),
       ended: accepted => accepted
         ? new RemoteStreamCarrierError(`${options.name} ended without a terminal result`)
         : protocolViolation(

@@ -230,10 +230,10 @@ export class ApiSessionList {
     try {
       const now = Date.now()
       const rows = [...table.entries()]
-        .filter(([, record]) => now - record.identity.savedAt > LIST_CACHE_TTL_MS)
         .sort((left, right) => left[1].identity.savedAt - right[1].identity.savedAt)
-      const oldest = rows.slice(0, Math.max(0, table.size - LIST_CACHE_MAX_RECORDS))
-      const expired = [...rows.map(([key]) => key), ...oldest.map(([key]) => key)]
+      const stale = rows.filter(([, record]) => now - record.identity.savedAt > LIST_CACHE_TTL_MS)
+      const oldest = rows.slice(0, Math.max(0, rows.length - LIST_CACHE_MAX_RECORDS))
+      const expired = [...stale, ...oldest].map(([key]) => key)
       if (expired.length > 0) await table.deleteMany([...new Set(expired)])
     } catch {
       /* retention is best-effort; the next sweep retries */

@@ -38,7 +38,7 @@ export {
 } from '../types.ts'
 
 /** Pagination fields bound to an already-addressed Session journal. */
-export type ClientSessionPageRequest = Omit<SessionPageRequest, 'address' | 'throughSeq'>
+export type ClientSessionPageRequest = Omit<SessionPageRequest, 'address'>
 
 /** Complete generated `ctx.remote.session` namespace. */
 export type SessionRemote = ClientRemote['session']
@@ -182,6 +182,7 @@ export class SessionEventStream extends RemoteJournalStream<
       ...(options.carrierFailed === undefined
         ? {}
         : { carrierFailed: options.carrierFailed }),
+      resumeRequest: (request, cursor) => ({ ...request, throughSeq: cursor }),
       failed: options.failed,
     })
     this.buffered = buffered
@@ -215,6 +216,7 @@ export class SessionEventStream extends RemoteJournalStream<
       activate: true,
       assistantStream: true,
       ...this.repairRequest(request),
+      ...(request.throughSeq === undefined ? {} : { throughSeq: request.throughSeq }),
     }, signal)) {
       if (frame.type === 'snapshot') {
         for (const record of frame.records) assertSessionWireEvent(record.event)
@@ -268,7 +270,7 @@ export class SessionEventStream extends RemoteJournalStream<
       return { records: buffered.slice(start), hasMore: start > 0 || this.buffered.hostHasMore }
     }
     const result = await this.remote.session.page(
-      { address: this.address, throughSeq, ...request },
+      { ...request, address: this.address, throughSeq },
       signal,
     )
     if (!result.ok) throw result.error
