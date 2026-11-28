@@ -27,7 +27,8 @@
     "src/media-references.ts",
     "src/archived-session-gate.ts",
     "src/skill-catalog.ts",
-    "src/continuation.ts"
+    "src/continuation.ts",
+    "src/list-cache-domain.ts"
   ],
   "references": [
     {

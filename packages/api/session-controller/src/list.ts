@@ -12,6 +12,12 @@ import { SessionQueryError, type SessionRecord, type SessionSearchCursor } from 
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
+import {
+  LIST_CACHE_MAX_RECORDS, LIST_CACHE_TTL_MS,
+  LIST_FORMAT_VERSION, listCacheDomainSpec,
+} from './list-cache-domain.ts'
+import type { ListSnapshotRecord } from './list-cache-domain.ts'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
@@ -65,8 +71,10 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
 
 /** Owns list projection registration, bounded cold summaries, and authorized search. */
 export class ApiSessionList {
-  /** Prior authorized snapshots keyed by opaque cursor, owned by this service. */
-  private readonly listSnapshots = new Map<string, readonly SessionSummary[]>()
+  /** Durable prior snapshots keyed by opaque cursor, owned by this service. */
+  private snapshots?: KvTable<string, ListSnapshotRecord>
+  private initialized = false
+
   /**
    * @param ctx - Host context carrying Session, query, persistence, and projection services.
    * @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
@@ -78,6 +86,11 @@ export class ApiSessionList {
    * @returns when all required registrations are ready.
    */
   async initialize(): Promise<void> {
+    if (this.initialized) return
+    this.initialized = true
+    const domain = await this.ctx.storageDomain.open(listCacheDomainSpec)
+    this.ctx.effect(() => () => domain.close(), 'apiSessionList.domainClose')
+    this.snapshots = domain.table('snapshots')
     await this.ctx.sessionProjections.register<'imageLimits', null>({
       key: 'imageLimits',
       stateSchema: z.null(),
@@ -175,13 +188,25 @@ export class ApiSessionList {
   }> {
     const items = await this.list(signal)
     const visible = items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId }))
+    const table = this.requireSnapshots()
     const cursor = request.cursor
-    const previous = cursor === undefined ? undefined : this.listSnapshots.get(cursor)
-    if (previous !== undefined && cursor !== undefined) this.listSnapshots.delete(cursor)
+    const stored = cursor === undefined ? undefined : table.get(cursor)
+    const previous: readonly SessionSummary[] | undefined = stored === undefined
+      ? undefined
+      : stored.rows.map(row => ({ ...row }) as SessionSummary)
+    if (previous !== undefined && cursor !== undefined) await table.delete(cursor)
     const nextCursor = randomUUID()
-    this.listSnapshots.set(nextCursor, visible)
+    await table.put(nextCursor, {
+      identity: {
+        formatVersion: LIST_FORMAT_VERSION,
+        savedAt: Date.now(),
+      },
+      rows: visible,
+      nextCursor,
+    })
+    await this.sweep(table)
     if (previous === undefined) {
-      return { items: visible, nextCursor, protocolVersion: 1 }
+      return { items: visible, nextCursor, protocolVersion: LIST_FORMAT_VERSION }
     }
     const before = new Map(previous.map(item => [item.sessionId, item]))
     const after = new Map(visible.map(item => [item.sessionId, item]))
@@ -192,7 +217,27 @@ export class ApiSessionList {
     const removed = previous
       .map(item => item.sessionId)
       .filter(id => !after.has(id))
-    return { items: changed, nextCursor, removed, protocolVersion: 1 }
+    return { items: changed, nextCursor, removed, protocolVersion: LIST_FORMAT_VERSION }
+  }
+
+  private requireSnapshots(): KvTable<string, ListSnapshotRecord> {
+    if (this.snapshots === undefined) throw new Error('api-session: list cache is not initialized')
+    return this.snapshots
+  }
+
+  /** Remove expired and excess snapshots; failures never weaken list reads. */
+  private async sweep(table: KvTable<string, ListSnapshotRecord>): Promise<void> {
+    try {
+      const now = Date.now()
+      const rows = [...table.entries()]
+        .filter(([, record]) => now - record.identity.savedAt > LIST_CACHE_TTL_MS)
+        .sort((left, right) => left[1].identity.savedAt - right[1].identity.savedAt)
+      const oldest = rows.slice(0, Math.max(0, table.size - LIST_CACHE_MAX_RECORDS))
+      const expired = [...rows.map(([key]) => key), ...oldest.map(([key]) => key)]
+      if (expired.length > 0) await table.deleteMany([...new Set(expired)])
+    } catch {
+      /* retention is best-effort; the next sweep retries */
+    }
   }
 
   private summarizeCold({ header, formatStatus }: SessionRecord): SessionSummary {
