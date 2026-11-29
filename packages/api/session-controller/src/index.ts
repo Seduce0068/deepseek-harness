@@ -116,6 +116,7 @@ export class SessionController extends TypertRemoteService {
     'remoteAccess',
     'sessions',
     'sessionProjections',
+    'storageDomain',
     'sessionQuery',
     'typert',
     'typertGateway',
