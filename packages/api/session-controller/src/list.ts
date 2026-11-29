@@ -185,6 +185,7 @@ export class ApiSessionList {
     readonly nextCursor: string
     readonly removed?: readonly SessionId[]
     readonly protocolVersion: number
+    readonly full?: true
   }> {
     const items = await this.list(signal)
     const visible = items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId }))
@@ -217,7 +218,7 @@ export class ApiSessionList {
     })
     await this.sweep(table)
     if (previous === undefined) {
-      return { items: visible, nextCursor, protocolVersion: LIST_FORMAT_VERSION }
+      return { items: visible, nextCursor, protocolVersion: LIST_FORMAT_VERSION, full: true }
     }
     const before = new Map(previous.map(item => [item.sessionId, item]))
     const after = new Map(visible.map(item => [item.sessionId, item]))

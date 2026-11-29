@@ -249,6 +249,8 @@ export interface SessionListValue {
   readonly removed?: readonly SessionId[]
   /** Protocol generation; clients without it treat the response as a full list. */
   readonly protocolVersion?: number
+  /** Explicit full-snapshot marker; set when no prior cursor was consumed. */
+  readonly full?: true
 }
 
 /** Session search request. */

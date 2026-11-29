@@ -409,7 +409,7 @@ export class SessionManager {
         )
         if (this.listMutations !== mutations) return
         if (result.ok) {
-          const delta = typeof result.value.protocolVersion === 'number'
+          const delta = result.value.full !== true && typeof result.value.protocolVersion === 'number'
           this.listCursor = delta ? result.value.nextCursor : undefined
           const rows = result.value.items
           const baseline: SessionSummary[] = delta
