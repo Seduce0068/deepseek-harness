@@ -20,8 +20,12 @@ const listRow = z.object({
   formatStatus: z.enum(['current', 'migration-required']).optional(),
   blank: z.boolean(),
   parentSessionId: z.string().min(1).optional(),
-  origin: z.literal('subagent').optional(),
+  origin: z.enum(['subagent', 'side']).optional(),
   cwd: z.string().optional(),
+  projections: z.object({
+    kind: z.enum(['cached', 'sequenced']),
+    asOfSeq: z.number().int().nonnegative(),
+  }).optional(),
 })
 
 const listSnapshot = z.object({
