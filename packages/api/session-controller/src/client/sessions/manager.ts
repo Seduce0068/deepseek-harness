@@ -1,7 +1,7 @@
 /** Host catalog, durable projection caches, and explicitly retained Client instances. */
 
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
-import { SessionSeq, type SessionId, type SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
+import { SessionId, SessionSeq, type SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap, SessionProjectionViewValues } from '@deepseek-ai/dsh-session-projection/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type {
@@ -26,6 +26,7 @@ import { ProjectionValueStore } from './projection-store.ts'
 import { Session } from './session.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionTarget } from '../contract/sessions.ts'
+import { readDisplayHint, writeDisplayHint } from './list-display-cache.ts'
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
   return value === -1 ? -1 : SessionSeq(value)
@@ -427,6 +428,20 @@ export class SessionManager {
           }
           const summaries = mutations.reduce(applyMutation, baseline)
           this.summaries = summaries
+          writeDisplayHint(summaries.map((summary) => {
+            const title = this.projectionStores.get(summary.sessionId)?.get('title')
+            return {
+              sessionId: String(summary.sessionId),
+              updatedAt: summary.updatedAt,
+              running: summary.running,
+              blank: summary.blank,
+              ...(typeof title === 'string' ? { title } : {}),
+              ...(summary.cwd === undefined ? {} : { cwd: summary.cwd }),
+              ...(summary.parentSessionId === undefined ? {} : { parentSessionId: String(summary.parentSessionId) }),
+              ...(summary.origin === undefined ? {} : { origin: summary.origin }),
+              ...(summary.formatStatus === undefined ? {} : { formatStatus: summary.formatStatus }),
+            }
+          }))
           // A full list can remove identities without a removal frame.
           const retained = this.retainedIds(summaries)
           for (const sessionId of this.engagedSessions) this.pruneEngagement(sessionId, retained)
@@ -763,7 +778,21 @@ export class SessionManager {
   }
 
   private buildListSnapshot(): SessionListSnapshot {
-    const merged: TitledSessionSummary[] = this.summaries.map((summary) => {
+    const source: readonly TitledSessionSummary[] = this.summaries.length === 0
+      ? (readDisplayHint() ?? []).map(row => ({
+        sessionId: SessionId(row.sessionId),
+        updatedAt: row.updatedAt,
+        running: row.running,
+        agentAvailable: true,
+        blank: row.blank,
+        ...(row.title === undefined ? {} : { title: row.title }),
+        ...(row.cwd === undefined ? {} : { cwd: row.cwd }),
+        ...(row.parentSessionId === undefined ? {} : { parentSessionId: SessionId(row.parentSessionId) }),
+        ...(row.origin === undefined ? {} : { origin: row.origin }),
+        ...(row.formatStatus === undefined ? {} : { formatStatus: row.formatStatus }),
+      }))
+      : this.summaries
+    const merged: TitledSessionSummary[] = source.map((summary) => {
       // List rows read the generic 'title' projection key (host-computed unit
       // value; there is no dedicated title frame).
       const projectionStore = this.projectionStores.get(summary.sessionId)
