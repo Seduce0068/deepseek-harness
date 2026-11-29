@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.5/session-list-delta/guide.md
+/:
+  en: 7c88ae5d4fd58b97
+  zh: c18534d242ea3073
+/session-list-delta-reads:
+  en: d003ced71fca0efb
+  zh: c92242d5bbe1959b
+/session-list-delta-reads/change:
+  en: f3cf48e3439794ce
+  zh: 60c52a58739f4d7c
+/session-list-delta-reads/migration:
+  en: 58d035dd103ae0e2
+  zh: d3eab241041c076e
