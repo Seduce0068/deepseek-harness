@@ -54,7 +54,7 @@ describe('ApiSessionController.list cursor', () => {
     const first = await remote.list({})
     expect(first.ok).toBe(true)
     if (!first.ok) return
-    expect(first.value.protocolVersion).toBe(1)
+    expect(first.value.protocolVersion).toBe(2)
     expect(typeof first.value.nextCursor).toBe('string')
     const cursor = first.value.nextCursor!
     const second = await remote.list({ cursor })
@@ -62,7 +62,7 @@ describe('ApiSessionController.list cursor', () => {
     if (!second.ok) return
     expect(second.value.items).toHaveLength(0)
     expect(second.value.removed).toHaveLength(0)
-    expect(second.value.protocolVersion).toBe(1)
+    expect(second.value.protocolVersion).toBe(2)
     expect(second.value.nextCursor).not.toBe(cursor)
   })
 
@@ -71,7 +71,7 @@ describe('ApiSessionController.list cursor', () => {
     const result = await remote.list({ cursor: 'not-a-cursor' })
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.value.protocolVersion).toBe(1)
+    expect(result.value.protocolVersion).toBe(2)
     expect(Array.isArray(result.value.items)).toBe(true)
   })
 })

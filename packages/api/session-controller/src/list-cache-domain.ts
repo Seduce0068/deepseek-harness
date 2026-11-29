@@ -10,7 +10,7 @@ export const LIST_CACHE_TTL_MS = 86_400_000
 export const LIST_CACHE_MAX_RECORDS = 1000
 
 /** Format generation of the stored list row set. */
-export const LIST_FORMAT_VERSION = 1
+export const LIST_FORMAT_VERSION = 2
 
 const listRow = z.object({
   sessionId: z.string().min(1),
@@ -22,10 +22,6 @@ const listRow = z.object({
   parentSessionId: z.string().min(1).optional(),
   origin: z.enum(['subagent', 'side']).optional(),
   cwd: z.string().optional(),
-  projections: z.object({
-    kind: z.enum(['cached', 'sequenced']),
-    asOfSeq: z.number().int().nonnegative(),
-  }).optional(),
 })
 
 const listSnapshot = z.object({
@@ -36,6 +32,9 @@ const listSnapshot = z.object({
   rows: z.array(listRow),
   nextCursor: z.string().min(1),
 })
+
+/** Stored row: only fields that decide whether a session row changed. */
+export type ListSnapshotRow = z.infer<typeof listRow>
 
 /** Stored shape of one connection's prior session list. */
 export type ListSnapshotRecord = z.infer<typeof listSnapshot>

@@ -5,7 +5,7 @@ import { scheduler } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
-import type { Session, SessionHeader, SessionId, SessionOrigin } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionHeader, type SessionOrigin } from '@deepseek-ai/dsh-session'
 import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { SessionQueryError, type SessionRecord, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
@@ -17,7 +17,7 @@ import {
   LIST_CACHE_MAX_RECORDS, LIST_CACHE_TTL_MS,
   LIST_FORMAT_VERSION, listCacheDomainSpec,
 } from './list-cache-domain.ts'
-import type { ListSnapshotRecord } from './list-cache-domain.ts'
+import type { ListSnapshotRecord, ListSnapshotRow } from './list-cache-domain.ts'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
@@ -32,7 +32,7 @@ const SESSION_SEARCH_QUERY_MAX_CHARS = 500
 const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
 
 /** Compare authoritative row fields; volatile projections are excluded. */
-function sameListRow(left: SessionSummary, right: SessionSummary): boolean {
+function sameListRow(left: ListSnapshotRow, right: ListSnapshotRow): boolean {
   return left.updatedAt === right.updatedAt
     && left.running === right.running
     && left.agentAvailable === right.agentAvailable
@@ -191,9 +191,10 @@ export class ApiSessionList {
     const table = this.requireSnapshots()
     const cursor = request.cursor
     const stored = cursor === undefined ? undefined : table.get(cursor)
-    const previous: readonly SessionSummary[] | undefined = stored === undefined
-      ? undefined
-      : stored.rows.map(row => ({ ...row }) as SessionSummary)
+    const previous: readonly ListSnapshotRow[] | undefined = stored?.identity.formatVersion === LIST_FORMAT_VERSION
+      ? stored.rows.map(row => ({ ...row, sessionId: SessionId(row.sessionId) }))
+      : undefined
+    if (stored !== undefined && previous === undefined && cursor !== undefined) await table.delete(cursor)
     if (previous !== undefined && cursor !== undefined) await table.delete(cursor)
     const nextCursor = randomUUID()
     await table.put(nextCursor, {
@@ -201,7 +202,17 @@ export class ApiSessionList {
         formatVersion: LIST_FORMAT_VERSION,
         savedAt: Date.now(),
       },
-      rows: visible,
+      rows: visible.map(row => ({
+        sessionId: String(row.sessionId),
+        updatedAt: row.updatedAt,
+        running: row.running,
+        agentAvailable: row.agentAvailable,
+        ...(row.formatStatus === undefined ? {} : { formatStatus: row.formatStatus }),
+        blank: row.blank,
+        ...(row.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
+        ...(row.origin === undefined ? {} : { origin: row.origin }),
+        ...(row.cwd === undefined ? {} : { cwd: row.cwd }),
+      })),
       nextCursor,
     })
     await this.sweep(table)
@@ -215,7 +226,7 @@ export class ApiSessionList {
       return prior === undefined || !sameListRow(prior, item)
     })
     const removed = previous
-      .map(item => item.sessionId)
+      .map(item => SessionId(item.sessionId))
       .filter(id => !after.has(id))
     return { items: changed, nextCursor, removed, protocolVersion: LIST_FORMAT_VERSION }
   }
@@ -231,7 +242,8 @@ export class ApiSessionList {
       const now = Date.now()
       const rows = [...table.entries()]
         .sort((left, right) => left[1].identity.savedAt - right[1].identity.savedAt)
-      const stale = rows.filter(([, record]) => now - record.identity.savedAt > LIST_CACHE_TTL_MS)
+      const stale = rows.filter(([, record]) => now - record.identity.savedAt > LIST_CACHE_TTL_MS
+        || record.identity.formatVersion !== LIST_FORMAT_VERSION)
       const oldest = rows.slice(0, Math.max(0, rows.length - LIST_CACHE_MAX_RECORDS))
       const expired = [...stale, ...oldest].map(([key]) => key)
       if (expired.length > 0) await table.deleteMany([...new Set(expired)])
