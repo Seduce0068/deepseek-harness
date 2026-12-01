@@ -14,6 +14,7 @@ import { sessionWorld } from './remote/session.client.ts'
 
 const S1 = 'fk-diff-1' as SessionId
 const S2 = 'fk-diff-2' as SessionId
+const S3 = 'fk-diff-3' as SessionId
 const it = createClientTest({ roster: webApp.closure(['@deepseek-ai/dsh-api-gateway']) })
 
 function summary(sessionId: SessionId, updatedAt = 100) {
@@ -48,6 +49,38 @@ describe(' SessionManager list cursor', () => {
   })
 
   it('repeats a delta without changing the retained list', async ({ mock, remote }) => {
+    mock.load(sessionWorld)
+    const manager = new SessionManager(remote as unknown as SessionRemotes)
+    onTestFinished(() => manager.dispose())
+
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1)] }))
+    await manager.refreshList()
+    const delta = { items: [], nextCursor: 'same', protocolVersion: 1 }
+    remote.session.list.mockResolvedValue(ok(delta))
+    await manager.refreshList()
+    const before = JSON.stringify(manager.getListSnapshot().items)
+    await manager.refreshList()
+    expect(JSON.stringify(manager.getListSnapshot().items)).toBe(before)
+  })
+
+  it('inserts a newcomer where the host order places it, not at the tail', async ({ mock, remote }) => {
+    mock.load(sessionWorld)
+    const manager = new SessionManager(remote as unknown as SessionRemotes)
+    onTestFinished(() => manager.dispose())
+
+    // The host returns newest first, so S3 (updatedAt 200) belongs at the top.
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1, 100), summary(S2, 90)] }))
+    await manager.refreshList()
+    remote.session.list.mockResolvedValueOnce(ok({
+      items: [summary(S3, 200)],
+      nextCursor: 'next',
+      protocolVersion: 1,
+    }))
+    await manager.refreshList()
+    expect(manager.getListSnapshot().items.map(row => row.sessionId)).toEqual([S3, S1, S2])
+  })
+
+  it('retains the established order when a delta repeats known rows', async ({ mock, remote }) => {
     mock.load(sessionWorld)
     const manager = new SessionManager(remote as unknown as SessionRemotes)
     onTestFinished(() => manager.dispose())

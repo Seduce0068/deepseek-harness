@@ -908,5 +908,10 @@ function applyListDelta(
   const next = established.filter(row => !gone.has(row.sessionId)).map(row => byId.get(row.sessionId) ?? row)
   const known = new Set(next.map(row => row.sessionId))
   for (const row of changed) if (!known.has(row.sessionId)) next.push(row)
+  // A delta carries only the changed rows, so it cannot say where a newcomer
+  // belongs among the untouched ones. The Host orders a full response by
+  // updatedAt descending; applying the same order keeps a delta result
+  // identical to a full response instead of parking a new session at the tail.
+  next.sort((left, right) => right.updatedAt - left.updatedAt)
   return next
 }
