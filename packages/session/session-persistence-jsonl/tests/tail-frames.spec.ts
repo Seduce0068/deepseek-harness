@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { collectTailFrames } from '../src/tail-frames.ts'
+import { collectTailFrames, tailFrameBudget } from '../src/tail-frames.ts'
 import { compressZstdFrame, createZstdFrameDecoder, scanZstdFrames } from '../src/zstd.ts'
 
 /** Build a concatenated artifact from one payload per frame. */
@@ -105,5 +105,34 @@ describe('collectTailFrames', () => {
     expect(collectTailFrames({ frames, maxFrames: 0, decode, satisfied: () => true }))
       .toBeUndefined()
     expect(decode).not.toHaveBeenCalled()
+  })
+})
+
+describe('tailFrameBudget', () => {
+  it('keeps the budget below the measured break-even share', () => {
+    // Break-even measured at ~2.4% of frames; the budget must stay under it.
+    expect(tailFrameBudget(27491)).toBeLessThan(27491 * 0.024)
+  })
+
+  it('scales with the artifact and stays monotonically non-decreasing', () => {
+    const samples = [1, 44, 1000, 27491, 46622]
+    const budgets = samples.map(total => tailFrameBudget(total))
+    for (let index = 1; index < budgets.length; index += 1) {
+      expect(budgets[index]!).toBeGreaterThanOrEqual(budgets[index - 1]!)
+    }
+  })
+
+  it('always allows at least one frame for a non-empty artifact', () => {
+    // A checkpoint resume needs exactly one frame, so a tiny artifact must not
+    // be forced onto the full read by a budget of zero.
+    expect(tailFrameBudget(1)).toBe(1)
+    expect(tailFrameBudget(44)).toBe(1)
+  })
+
+  it('reports no usable budget for an unreadable artifact', () => {
+    expect(tailFrameBudget(0)).toBe(0)
+    expect(tailFrameBudget(-5)).toBe(0)
+    expect(tailFrameBudget(Number.NaN)).toBe(0)
+    expect(tailFrameBudget(Number.POSITIVE_INFINITY)).toBe(0)
   })
 })

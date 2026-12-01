@@ -11,6 +11,30 @@
 
 import type { ZstdFrameRange } from './zstd.ts'
 
+/**
+ * Share of an artifact's frames a trailing read may decode.
+ *
+ * Decoding one frame per call costs far more than one batched pass over all
+ * frames (the decoder is single-use, so a trailing read mints one per frame).
+ * Measured on a 36.5 MB session (27,491 frames, full batched read 926 ms):
+ * 1% of frames took 155 ms (0.17x, a win), 5% took 1,916 ms (2.07x, a loss).
+ * The break-even sits near 2.4%, so this share stays below it.
+ */
+export const TAIL_FRAME_SHARE = 0.02
+
+/**
+ * Frame budget for a trailing read of one artifact.
+ *
+ * Below the budget the trailing read is cheaper than decoding everything;
+ * above it the caller must fall back to one batched pass.
+ * @param totalFrames - complete frames in the artifact.
+ * @returns frames the trailing read may decode, or `0` when nothing is readable.
+ */
+export function tailFrameBudget(totalFrames: number): number {
+  if (!Number.isSafeInteger(totalFrames) || totalFrames < 1) return 0
+  return Math.max(1, Math.floor(totalFrames * TAIL_FRAME_SHARE))
+}
+
 /** Inputs for {@link collectTailFrames}. */
 export interface CollectTailFramesOptions {
   /** Complete frames of one artifact, in file order. */
