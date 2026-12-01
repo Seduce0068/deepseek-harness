@@ -159,6 +159,20 @@ describe('composer paste route', () => {
     expect(side.add).not.toHaveBeenCalled()
   })
 
+  it('never addresses a composer hidden by an inline display style', () => {
+    const register = createRoute()
+    const main = conversation('main')
+    const side = conversation('embedded')
+    register(main.target)
+    register(side.target)
+    main.content.style.display = 'none'
+    expect(fireEvent.paste(document.body, { clipboardData: filePayload(image) })).toBe(true)
+    expect(main.add).not.toHaveBeenCalled()
+    main.content.style.display = ''
+    fireEvent.paste(document.body, { clipboardData: filePayload(image) })
+    expect(main.add).toHaveBeenCalledTimes(1)
+  })
+
   it('skips a composer that cannot accept files for the main composer, and leaves the paste when none can', () => {
     const register = createRoute()
     const main = conversation('main')

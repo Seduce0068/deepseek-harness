@@ -38,6 +38,21 @@ export function clipboardFiles(transfer: DataTransfer): { files: File[]; directo
  * Its document listeners exist only while at least one composer is registered.
  * @returns the registration callback injected into each composer.
  */
+/**
+ * True when an inline `display: none` on the composer or an ancestor hides it.
+ *
+ * A paused Conversation sets that inline style on the nodes it hides, so the card stays
+ * connected and unmarked while occupying no box. The attribute checks above cannot see it.
+ * @param element - Composer card under test.
+ * @returns Whether the chain hides the card through an inline display style.
+ */
+function styleHidden(element: Element): boolean {
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    if ((node as Partial<HTMLElement>).style?.display === 'none') return true
+  }
+  return false
+}
+
 export function createComposerFileIntake(): ComposerFileIntake {
   const targets = new Set<ComposerFileIntakeTarget>()
   let focused: ComposerFileIntakeTarget | undefined
@@ -47,6 +62,7 @@ export function createComposerFileIntake(): ComposerFileIntake {
     const foreground = [...document.querySelectorAll(modalSelector)].at(-1)
     return [...targets].filter(target => target.card.isConnected
       && target.card.closest('[inert], [hidden]') === null
+      && !styleHidden(target.card)
       && (foreground === undefined || foreground.contains(target.card)))
   }
   const pasteTarget = (document: Document): ComposerFileIntakeTarget | undefined => {
