@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {
-  SessionAreaProps, SlotEntryDef, SlotScope, SlotSpec, StoredEntry, StoredFactory, Translate,
+  SessionAreaProps, SessionIdOf, SlotEntryDef, SlotScope, SlotSpec, StoredEntry, StoredFactory, Translate,
 } from './index.ts'
 
 /**
@@ -104,6 +104,14 @@ export interface SlotScopeAdapter {
    * @returns the target's current standard-source binding.
    */
   bindingSource(target: SessionAreaProps['session']): HostObservable<StandardSourceBinding>
+  /**
+   * Resolve a stable observable for an explicit Session identity or explicit absence,
+   * borrowing the identity without retaining it.
+   * @param sessionId - Session identity to address, or absence.
+   * @returns the identity's current standard-source binding; the absent projection
+   *          while the identity is unresolved or its generation has ended.
+   */
+  bindingSourceById?(sessionId: SessionIdOf | undefined): HostObservable<StandardSourceBinding>
   /**
    * Render the scope owner's area seat over the current binding. The renderer
    * binds this function to the standard `SessionProvider` prop without owning

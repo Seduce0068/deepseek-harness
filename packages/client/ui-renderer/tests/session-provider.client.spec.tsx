@@ -34,6 +34,7 @@ type SessionBody = (
   renderSlot: (key: string, owner: object) => ReactNode,
   Provider: SessionProviderComponent,
   reference: SessionReference | undefined,
+  sessionId: SessionId | undefined,
 ) => ReactNode
 
 function makeHost(body: SessionBody, options: { installRenderArea?: boolean; optional?: boolean } = {}) {
@@ -52,9 +53,17 @@ function makeHost(body: SessionBody, options: { installRenderArea?: boolean; opt
     if (source === undefined) throw new Error('unknown fixture reference')
     return source
   })
+  const selectedId = observable<SessionId | undefined>(undefined)
+  const bindingSourceById = vi.fn((sessionId: SessionId | undefined) => {
+    if (sessionId === undefined) return absent
+    const reference = references.get(sessionId)
+    if (reference === undefined) return absent
+    return sources.get(reference) ?? absent
+  })
   const sessionAdapter: SlotScopeAdapter = {
     current: absent,
     bindingSource,
+    bindingSourceById,
     ...options.installRenderArea === false ? {} : { renderArea: renderSessionArea },
   }
   const scope = options.optional === true ? 'session-maybe' : 'session'
@@ -64,7 +73,8 @@ function makeHost(body: SessionBody, options: { installRenderArea?: boolean; opt
       SessionProvider: SessionProviderComponent
     }) => {
       const reference = useSyncExternalStore(selected.subscribe, selected.getSnapshot)
-      return body(props.renderSlot, props.SessionProvider, reference)
+      const sessionId = useSyncExternalStore(selectedId.subscribe, selectedId.getSnapshot)
+      return body(props.renderSlot, props.SessionProvider, reference, sessionId)
     },
     options: {},
     children: { 'k.session': { kind: 'single', scope } },
@@ -86,10 +96,11 @@ function makeHost(body: SessionBody, options: { installRenderArea?: boolean; opt
     root, scopeRevision: observable(0), scope: () => sessionAdapter,
   }
   return {
-    host, bindingSource,
+    host, bindingSource, bindingSourceById,
     current: {
       set: (id: string | undefined) => { selected.set(id === undefined ? undefined : references.get(id)) },
     },
+    currentId: { set: (id: string | undefined) => { selectedId.set(id as SessionId | undefined) } },
     addSession: (id: string) => {
       const ctx = new Context()
       roots.push(ctx)
@@ -133,6 +144,58 @@ describe('SessionProvider', () => {
     expect(view.container.textContent).toBe('s1')
     act(() => { h.current.set(undefined) })
     expect(view.container.textContent).toBe('empty')
+  })
+
+  it('renders the Session an explicit id addresses', () => {
+    const h = makeHost((renderSlot, Provider, _reference, sessionId) =>
+      <Provider sessionId={sessionId} empty={() => <span>empty</span>}>{renderSlot('k.session', {})}</Provider>)
+    h.addSession('s1')
+    h.registerSession({ component: ({ sessionId }: { sessionId: string }) => <b>{sessionId}</b>, options: {} })
+    const view = render(<>{createSlotRenderer().renderRoot(h.host, {})}</>)
+    expect(view.container.textContent).toBe('empty')
+    act(() => { h.currentId.set('s1') })
+    expect(view.container.textContent).toBe('s1')
+    expect(h.bindingSourceById).toHaveBeenCalledWith('s1')
+  })
+
+  it('projects an unresolved explicit id as absence without failing', () => {
+    const h = makeHost((renderSlot, Provider, _reference, sessionId) =>
+      <Provider sessionId={sessionId} empty={() => <span>empty</span>}>{renderSlot('k.session', {})}</Provider>)
+    h.addSession('s1')
+    h.registerSession({ component: () => <b>session</b>, options: {} })
+    const view = render(<>{createSlotRenderer().renderRoot(h.host, {})}</>)
+    expect(view.container.textContent).toBe('empty')
+    act(() => { h.currentId.set('missing') })
+    expect(view.container.textContent).toBe('empty')
+  })
+
+  it('remounts the addressed subtree when the same id resolves to a new generation', () => {
+    const h = makeHost((renderSlot, Provider, _reference, sessionId) => {
+      const body = renderSlot('k.session', {})
+      return <Provider sessionId={sessionId} empty={() => body}>{body}</Provider>
+    }, { optional: true })
+    h.addSession('s1')
+    h.registerSession({
+      component: ({ sessionId }: { sessionId?: string }) => <Counter sessionId={sessionId ?? 'blank'} />,
+      options: {},
+    })
+    const view = render(<>{createSlotRenderer().renderRoot(h.host, {})}</>)
+    act(() => { h.currentId.set('s1') })
+    act(() => { view.getByRole('button').click() })
+    expect(view.container.textContent).toBe('s1:1')
+    h.addSession('s1')
+    act(() => { h.currentId.set(undefined) })
+    act(() => { h.currentId.set('s1') })
+    expect(view.container.textContent).toBe('s1:0')
+  })
+
+  it('rejects a seat that receives both a reference and an id', () => {
+    const h = makeHost((renderSlot, Provider, reference, sessionId) =>
+      <Provider session={reference} sessionId={sessionId} empty={() => <span>empty</span>}>{renderSlot('k.session', {})}</Provider>)
+    h.addSession('s1')
+    h.registerSession({ component: () => <b>session</b>, options: {} })
+    expect(() => render(<>{createSlotRenderer().renderRoot(h.host, {})}</>))
+      .toThrow('scope \'session\' seat received both session and sessionId')
   })
 
   it('renders nothing for explicit absence when the empty branch is omitted', () => {

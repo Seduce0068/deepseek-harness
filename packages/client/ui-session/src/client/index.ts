@@ -252,6 +252,11 @@ interface BindingSource extends HostObservable<StandardSourceBinding> {
   readonly listeners: Set<() => void>
 }
 
+interface SessionIdSource extends HostObservable<SessionId | undefined> {
+  value: SessionId | undefined
+  readonly listeners: Set<() => void>
+}
+
 const BUILTIN_SOURCE = {
   hooks: ['session'],
   keyedHooks: ['projection'],
@@ -275,6 +280,13 @@ export class UiSession extends Service {
   private readonly bindings = new WeakMapWithValues<SessionBinding, MaterializedBinding>()
   private readonly absent: BindingSource
   private readonly current: BindingSource
+  private readonly mainSessionSource = createSessionIdSource()
+  /**
+   * Read-only main-view Session identity, absent while no Session holds the main
+   * view. It moves with the main binding, borrows nothing, and feeds the
+   * `useMainSession` seat that a registrant binds over it.
+   */
+  readonly mainSession: HostObservable<SessionId | undefined> = this.mainSessionSource
   private readonly pendingDomains: RuntimePendingDomain[] = []
   private pendingSnapshot: ReadonlyMap<SessionId, SessionPendingInteractionBase> = new Map()
   private readonly pendingListeners = new Set<() => void>()
@@ -309,6 +321,7 @@ export class UiSession extends Service {
     this.adapter = {
       current: this.current,
       bindingSource: target => this.bindingSource(target),
+      bindingSourceById: target => this.bindingSourceById(target),
       renderArea: renderSessionArea,
     }
 
@@ -339,6 +352,22 @@ export class UiSession extends Service {
     if (this.sessions.binding(reference.sessionId) !== owner) {
       throw new Error('ui-session: Session reference is not active in this Controller')
     }
+    return this.sourceFor(owner)
+  }
+
+  /**
+   * Resolve a stable renderer source for an explicit Session identity, borrowing
+   * the Controller binding without retaining it.
+   * @param sessionId - Session identity to address, or absence.
+   * @returns the id's binding source; the absent projection while the id is
+   *          unresolved or the service is inactive, and the same absent
+   *          projection once the addressed generation ends.
+   */
+  bindingSourceById(sessionId: SessionId | undefined): HostObservable<StandardSourceBinding> {
+    if (!this.active) return this.absent
+    if (sessionId === undefined) return this.absent
+    const owner = this.sessions.binding(sessionId)
+    if (owner === undefined) return this.absent
     return this.sourceFor(owner)
   }
 
@@ -451,9 +480,14 @@ export class UiSession extends Service {
     this.watchMainRetention(nextId)
     const owner = nextId === undefined ? undefined : this.sessions.binding(nextId)
     const value = owner === undefined ? this.absent.value : this.sourceFor(owner).value
-    if (this.current.value === value) return
-    this.current.value = value
-    notifySubscribers(this.current.listeners, '[ui-session] main binding')
+    if (this.current.value !== value) {
+      this.current.value = value
+      notifySubscribers(this.current.listeners, '[ui-session] main binding')
+    }
+    const mainSessionId = owner === undefined ? undefined : owner.sessionId
+    if (this.mainSessionSource.value === mainSessionId) return
+    this.mainSessionSource.value = mainSessionId
+    notifySubscribers(this.mainSessionSource.listeners, '[ui-session] main Session id')
   }
 
   private watchMainRetention(sessionId: SessionId | undefined): void {
@@ -544,6 +578,19 @@ export class UiSession extends Service {
 function createBindingSource(value: StandardSourceBinding): BindingSource {
   const source: BindingSource = {
     value,
+    listeners: new Set(),
+    getSnapshot: () => source.value,
+    subscribe: (listener) => {
+      source.listeners.add(listener)
+      return () => { source.listeners.delete(listener) }
+    },
+  }
+  return source
+}
+
+function createSessionIdSource(): SessionIdSource {
+  const source: SessionIdSource = {
+    value: undefined,
     listeners: new Set(),
     getSnapshot: () => source.value,
     subscribe: (listener) => {

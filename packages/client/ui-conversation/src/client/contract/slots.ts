@@ -227,6 +227,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     }
     /** Conversation shell beneath its root-scoped main-panel entry. */
     'main.conversation': { kind: 'single'; scope: 'session-maybe'; inject: ConversationShellInjected }
+    /**
+     * Root-resident host of the main Conversation body. It addresses
+     * `main.conversation` by main-view Session id instead of inheriting the
+     * ambient optional-Session binding, so the body's Provider seat is decided
+     * once and the body follows the identity rather than a surrounding scope.
+     */
+    'main.conversation.host': { kind: 'single'; scope: 'root' }
     /** Strict per-Session Conversation body. */
     'conversation.session': {
       kind: 'single'
@@ -497,6 +504,12 @@ export interface ConversationShellInjected {
   openWorkspace: WorkspaceSelectedHandler
 }
 
+/** Main-view Session identity injected into the root-resident Conversation body host. */
+export interface ConversationBodyHostInjected {
+  /** Package-owned main-view Session identity source; absent while no Session holds the main view. */
+  readonly hooks: { readonly mainSession: ObservableSnapshot<SessionId | undefined> }
+}
+
 /** Business callbacks injected into the shared Conversation content. */
 export interface ConversationInjected {
   /**
@@ -729,6 +742,12 @@ export type ConversationSlotProps =
   PropsRuntime<'main.conversation'>
   & PropsRenderSlots<'conversation.header'>
   & PropsRenderFactories
+
+/** Full props of the root-resident Conversation body host. */
+export type ConversationBodyHostProps =
+  PropsRuntime<'main.conversation.host'>
+  & PropsRenderSlots<'main.conversation'>
+  & InjectFace<ConversationBodyHostInjected>
 
 /** Inputs shared by main and embedded Conversation content occurrences. */
 export interface ConversationContentInputProps {

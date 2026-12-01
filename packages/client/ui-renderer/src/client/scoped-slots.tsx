@@ -10,7 +10,7 @@ import {
   SlotOwnershipError, StaleAuthorizationError, standardHookPropName,
   type ChainRenderOpts, type HocRenderOpts, type HostObservable, type KeyedStandardSource, type LocaleFace,
   type RenderFactorySlot, type RenderOpts,
-  type ScopedStandardSourceBinding, type SessionAreaProps, type SessionProviderComponent, type SlotRenderer,
+  type ScopedStandardSourceBinding, type SessionAreaProps, type SessionIdOf, type SessionProviderComponent, type SlotRenderer,
   type SlotEntryDef, type SlotRendererHost, type SlotScope, type SlotScopeAdapter, type SlotSpec, type StandardSourceBinding,
   type StoredEntry, type StoredFactory, type Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -571,6 +571,25 @@ function standardProps(
 const scopeAreaCache = new WeakMap<SlotScopeAdapter, SessionProviderComponent>()
 
 /** Bind one domain-owned scope area renderer to the current scope binding. */
+/**
+ * Resolve an explicitly addressed Session id to its binding projection.
+ *
+ * The id form borrows an existing generation; it never retains or opens one, so an
+ * unresolved id or an ended generation projects as absent instead of failing.
+ * @param adapter - Scope adapter that owns the id-to-binding projection.
+ * @param sessionId - Explicitly addressed Session id, or undefined for an absent seat.
+ * @returns Observable source for the addressed generation, or for the absent projection.
+ */
+function resolveIdSource(
+  adapter: SlotScopeAdapter,
+  sessionId: SessionIdOf | undefined,
+): HostObservable<StandardSourceBinding> {
+  if (adapter.bindingSourceById === undefined) {
+    throw new SlotAssemblyError("scope 'session' adapter cannot resolve an explicit sessionId")
+  }
+  return adapter.bindingSourceById(sessionId)
+}
+
 function scopeAreaProvider(adapter: SlotScopeAdapter): SessionProviderComponent {
   let Provider = scopeAreaCache.get(adapter)
   if (Provider !== undefined) return Provider
@@ -581,13 +600,17 @@ function scopeAreaProvider(adapter: SlotScopeAdapter): SessionProviderComponent 
   Provider = function ScopeAreaProvider(props: SessionAreaProps): ReactNode {
     const inherited = useScopeBinding()
     const explicit = Object.hasOwn(props, 'session')
-    const source = adapter.bindingSource(props.session)
+    const explicitId = Object.hasOwn(props, 'sessionId')
+    if (explicit && explicitId) {
+      throw new SlotAssemblyError("scope 'session' seat received both session and sessionId")
+    }
+    const source = explicitId ? resolveIdSource(adapter, props.sessionId) : adapter.bindingSource(props.session)
     const resolved = useSyncExternalStore(
       listener => source.subscribe(listener),
       () => source.getSnapshot(),
       () => source.getSnapshot(),
     )
-    const binding = explicit ? resolved : inherited
+    const binding = explicit || explicitId ? resolved : inherited
     return (
       <ScopeBindingProvider binding={binding}>
         {renderArea(binding, props)}

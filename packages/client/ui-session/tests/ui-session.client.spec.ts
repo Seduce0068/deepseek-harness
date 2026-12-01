@@ -257,6 +257,80 @@ describe('UiSession bindings', () => {
     expect(service.bindingSource(secondRef)).toBe(source)
   })
 
+  it('publishes the main-view Session id only when that identity moves', () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const service = createUiSession(ctx, bench)
+    const binding = bench.binding(sessionId('s1'))
+    const changed = vi.fn()
+    const off = service.mainSession.subscribe(changed)
+
+    expect(service.mainSession.getSnapshot()).toBeUndefined()
+    bench.setMainView(binding.sessionId, 1)
+    expect(service.mainSession.getSnapshot()).toBe(binding.sessionId)
+    expect(changed).toHaveBeenCalledOnce()
+
+    bench.setRetainInfo(binding.sessionId, 2)
+    expect(changed).toHaveBeenCalledOnce()
+    bench.setRetainInfo(binding.sessionId, 0)
+    bench.list.update((draft) => {
+      draft.byId[binding.sessionId] = { ...draft.byId[binding.sessionId]!, retainedBy: {} }
+    })
+    expect(service.mainSession.getSnapshot()).toBeUndefined()
+    expect(changed).toHaveBeenCalledTimes(2)
+    off()
+  })
+
+  it('borrows an explicit Session id without retaining it and keeps one source per id', () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const service = createUiSession(ctx, bench)
+    const binding = bench.binding(sessionId('s1'))
+    bench.retainInfo.mockClear()
+
+    const source = service.bindingSourceById(binding.sessionId)
+
+    expect(source.getSnapshot().key).toBe(binding.sessionId)
+    expect(service.bindingSourceById(binding.sessionId)).toBe(source)
+    expect(service.adapter.bindingSourceById?.(binding.sessionId)).toBe(source)
+    expect(bench.retainInfo).not.toHaveBeenCalled()
+    expect(bench.resolveBinding).toHaveBeenCalledWith(binding.sessionId)
+  })
+
+  it('projects an unresolved or ended Session id as absence instead of throwing', async () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const service = createUiSession(ctx, bench)
+    const absent = service.bindingSource(undefined)
+
+    expect(service.bindingSourceById(sessionId('missing'))).toBe(absent)
+    expect(service.bindingSourceById(undefined)).toBe(absent)
+
+    const binding = bench.binding(sessionId('s1'))
+    const source = service.bindingSourceById(binding.sessionId)
+    expect(source.getSnapshot().key).toBe(binding.sessionId)
+    await bench.release(binding.sessionId)
+    expect(source.getSnapshot()).toBe(absent.getSnapshot())
+    expect(service.bindingSourceById(binding.sessionId)).toBe(absent)
+  })
+
+  it('replaces the id-addressed source with the next generation of the same id', async () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const service = createUiSession(ctx, bench)
+    const oldBinding = bench.binding(sessionId('same'))
+    const oldSource = service.bindingSourceById(oldBinding.sessionId)
+    const replacement = bench.binding(oldBinding.sessionId)
+    const nextSource = service.bindingSourceById(replacement.sessionId)
+
+    expect(nextSource).not.toBe(oldSource)
+    expect(service.bindingSourceById(replacement.sessionId)).toBe(nextSource)
+    expect(oldSource.getSnapshot().key).toBe(oldBinding.sessionId)
+    await oldBinding.ctx.fiber.dispose()
+    expect(oldSource.getSnapshot().key).toBeUndefined()
+    expect(nextSource.getSnapshot().key).toBe(replacement.sessionId)
+  })
+
   it('keeps explicit absence stable and independent from catalog changes', () => {
     const ctx = new Context()
     const bench = createSessionsBench(ctx)
@@ -376,6 +450,7 @@ describe('UiSession bindings', () => {
 
     expect(source.getSnapshot().key).toBeUndefined()
     expect(service.bindingSource(reference).getSnapshot().key).toBeUndefined()
+    expect(service.bindingSourceById(binding.sessionId).getSnapshot().key).toBeUndefined()
     expect(bindStoreScope).toHaveBeenCalledOnce()
     expect(binding.ctx.fiber.uid).not.toBeNull()
   })

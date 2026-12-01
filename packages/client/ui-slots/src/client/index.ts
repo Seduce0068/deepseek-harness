@@ -384,6 +384,13 @@ export interface SessionAreaProps {
    * binding; pass `undefined` to establish an explicitly absent binding.
    */
   readonly session?: SlotScopeTargetMap[keyof SlotScopeTargetMap & 'session'] | undefined
+  /**
+   * Explicit Session identity target, borrowed without retaining it. An own
+   * `sessionId` (even `undefined`) takes precedence over `session`; the scope
+   * adapter resolves it on every render and an unresolved or ended identity
+   * projects as absence, so `empty` renders instead of the body.
+   */
+  readonly sessionId?: SessionIdOf | undefined
   /** No-session body (also covers a current id whose session cannot be resolved). */
   empty?: (() => ReactNode) | undefined
   /** Session body; scoped entries apply their declared remount semantics. */

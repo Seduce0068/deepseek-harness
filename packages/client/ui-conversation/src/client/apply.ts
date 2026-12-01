@@ -23,8 +23,8 @@ import { collapseWhitespaceRule, trimWhitespaceRule } from './user-text/whitespa
 import type { ConversationFocus, ConversationFocusKind, ViewTab } from './contract/views.ts'
 import { inputBarChildren } from './contract/slots.ts'
 import type {
-  ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected, ConversationShellInjected,
-  ConversationSessionInjected, DraftFileUploads, UserTextInjected,
+  ComposerBarInjected, ConversationBodyHostInjected, ConversationInjected, ConversationSessionHeaderInjected,
+  ConversationShellInjected, ConversationSessionInjected, DraftFileUploads, UserTextInjected,
 } from './contract/slots.ts'
 import type { InputNotice } from './contract/input.ts'
 import type { ReferenceInsert } from './contract/draft-editor.ts'
@@ -44,6 +44,7 @@ import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationContent } from './skeleton/ConversationContent.tsx'
 import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
+import { ConversationBodyHost } from './skeleton/ConversationBodyHost.tsx'
 import { ConversationHeader } from './skeleton/ConversationHeader.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
 import { InputBar } from './skeleton/InputBar.tsx'
@@ -337,6 +338,16 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     openWorkspace: (workspaceId, adopt) => workspaceNavigation.openWorkspace(workspaceId, adopt),
   }
 
+  const registerConversationBodyHost = () => slots.register({
+    name: 'main.conversation.host',
+    children: {
+      'main.conversation': { kind: 'single', scope: 'session-maybe', inject: shellInjected },
+    },
+    inject: (): ConversationBodyHostInjected => ({
+      hooks: { mainSession: ctx.uiSession.mainSession },
+    }),
+  }, ConversationBodyHost)
+
   const registerConversationRoot = () => slots.register({
     name: 'main.conversation',
     children: {
@@ -586,8 +597,9 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     yield slots.register({
       name: 'main',
       key: 'conversation',
-      children: { 'main.conversation': { kind: 'single', scope: 'session-maybe', inject: shellInjected } },
+      children: { 'main.conversation.host': { kind: 'single', scope: 'root' } },
     }, ConversationPanel)
+    yield registerConversationBodyHost()
     yield registerConversationRoot()
     yield registerConversationContent()
     yield registerConversationSession()
