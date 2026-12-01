@@ -195,27 +195,39 @@ export class ApiSessionList {
     const previous: readonly ListSnapshotRow[] | undefined = stored?.identity.formatVersion === LIST_FORMAT_VERSION
       ? stored.rows.map(row => ({ ...row, sessionId: SessionId(row.sessionId) }))
       : undefined
-    if (stored !== undefined && previous === undefined && cursor !== undefined) await table.delete(cursor)
-    if (previous !== undefined && cursor !== undefined) await table.delete(cursor)
+    try {
+      if (cursor !== undefined && (previous !== undefined || stored !== undefined)) await table.delete(cursor)
+    } catch {
+      // A snapshot that outlives its cursor is reclaimed by the sweep.
+    }
     const nextCursor = randomUUID()
-    await table.put(nextCursor, {
-      identity: {
-        formatVersion: LIST_FORMAT_VERSION,
-        savedAt: Date.now(),
-      },
-      rows: visible.map(row => ({
-        sessionId: String(row.sessionId),
-        updatedAt: row.updatedAt,
-        running: row.running,
-        agentAvailable: row.agentAvailable,
-        ...(row.formatStatus === undefined ? {} : { formatStatus: row.formatStatus }),
-        blank: row.blank,
-        ...(row.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
-        ...(row.origin === undefined ? {} : { origin: row.origin }),
-        ...(row.cwd === undefined ? {} : { cwd: row.cwd }),
-      })),
-      nextCursor,
-    })
+    // The snapshot is a disposable accelerator: losing it costs a later full
+    // response, never the authoritative list. A storage failure here (full
+    // disk, read-only mount, a quarantined backend) must therefore degrade to
+    // a full response instead of failing the whole read.
+    try {
+      await table.put(nextCursor, {
+        identity: {
+          formatVersion: LIST_FORMAT_VERSION,
+          savedAt: Date.now(),
+        },
+        rows: visible.map(row => ({
+          sessionId: String(row.sessionId),
+          updatedAt: row.updatedAt,
+          running: row.running,
+          agentAvailable: row.agentAvailable,
+          ...(row.formatStatus === undefined ? {} : { formatStatus: row.formatStatus }),
+          blank: row.blank,
+          ...(row.parentSessionId === undefined ? {} : { parentSessionId: row.parentSessionId }),
+          ...(row.origin === undefined ? {} : { origin: row.origin }),
+          ...(row.cwd === undefined ? {} : { cwd: row.cwd }),
+        })),
+        nextCursor,
+      })
+    } catch {
+      // No snapshot means no trustworthy cursor; the caller starts over.
+      return { items: visible, nextCursor, protocolVersion: LIST_FORMAT_VERSION, full: true }
+    }
     await this.sweep(table)
     if (previous === undefined) {
       return { items: visible, nextCursor, protocolVersion: LIST_FORMAT_VERSION, full: true }

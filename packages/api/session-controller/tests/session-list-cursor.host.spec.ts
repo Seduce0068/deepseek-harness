@@ -55,6 +55,10 @@ describe('ApiSessionController.list cursor', () => {
     expect(first.ok).toBe(true)
     if (!first.ok) return
     expect(first.value.protocolVersion).toBe(2)
+    // A client must be able to tell a full snapshot from a delta; without this
+    // marker it would apply the snapshot as a delta and never shrink its list.
+    expect(first.value.full).toBe(true)
+    expect(first.value.removed).toBeUndefined()
     expect(typeof first.value.nextCursor).toBe('string')
     const cursor = first.value.nextCursor!
     const second = await remote.list({ cursor })
@@ -63,6 +67,7 @@ describe('ApiSessionController.list cursor', () => {
     expect(second.value.items).toHaveLength(0)
     expect(second.value.removed).toHaveLength(0)
     expect(second.value.protocolVersion).toBe(2)
+    expect(second.value.full).toBeUndefined()
     expect(second.value.nextCursor).not.toBe(cursor)
   })
 
@@ -72,6 +77,7 @@ describe('ApiSessionController.list cursor', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.protocolVersion).toBe(2)
+    expect(result.value.full).toBe(true)
     expect(Array.isArray(result.value.items)).toBe(true)
   })
 })
