@@ -12,11 +12,14 @@
  */
 export function observeControlRow(row: HTMLElement): () => void {
   const measure = (): void => {
-    // Always measure expanded demand, including text changed while collapsed.
-    row.removeAttribute('data-model-compact')
     const style = getComputedStyle(row)
     const available = row.getBoundingClientRect().width
       - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    // A hidden (display:none) row measures 0. Returning before the attribute
+    // mutation keeps the last collapse decision for the kept-alive composer.
+    if (!(available > 0)) return
+    // Always measure expanded demand, including text changed while collapsed.
+    row.removeAttribute('data-model-compact')
     const widths = Array.from(row.children, child => child.getBoundingClientRect().width)
       .filter(width => width > 0)
     const needed = widths.reduce((sum, width) => sum + width, 0)

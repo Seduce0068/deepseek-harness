@@ -158,41 +158,56 @@ function WidthHandle(props: {
  * @returns two active-phase width handles, or no controls outside the active phase.
  */
 export function ConversationWidthControls({ container, phase }: ConversationWidthControlsProps) {
+  /** Last column width delivered from the live layout; zero reads fall back to it while hidden. */
+  const measuredColumn = useRef(0)
   const publishWidths = useCallback((container: HTMLDivElement, column: number): void => {
+    measuredColumn.current = column
     // The axis registers these inputs without inheritance, so they belong on the body that derives from them.
     container.style.setProperty('--dsh-conversation-column-width', `${column}px`)
     const preference = readWidthPreference()
     if (preference === null) container.style.removeProperty('--dsh-chat-user-width')
     else container.style.setProperty('--dsh-chat-user-width', `${resolveContentWidth(column, preference)}px`)
   }, [])
+  /** The current column width, or the last delivery while a hidden body measures 0. */
+  const columnWidth = useCallback((body: HTMLDivElement): number => {
+    const live = body.offsetWidth
+    return live > 0 ? live : measuredColumn.current
+  }, [])
 
   useLayoutEffect(() => {
     if (container === null) return
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        for (const size of entry.borderBoxSize) publishWidths(container, Math.round(size.inlineSize))
+        for (const size of entry.borderBoxSize) {
+          // A hidden (display:none) body reports a zero inline size; writing it
+          // would replace the kept column width with a value nothing can see.
+          if (size.inlineSize <= 0) continue
+          publishWidths(container, Math.round(size.inlineSize))
+        }
       }
     })
     observer.observe(container, { box: 'border-box' })
-    publishWidths(container, container.offsetWidth)
+    // A body mounted hidden measures 0; leave the CSS fallbacks in force until it is visible.
+    if (container.offsetWidth > 0) publishWidths(container, container.offsetWidth)
     return () => { observer.disconnect() }
   }, [container, publishWidths])
 
   const onStart = useCallback((): number => {
     if (container === null) return 680
-    return resolveContentWidth(container.offsetWidth, readWidthPreference())
-  }, [container])
+    return resolveContentWidth(columnWidth(container), readWidthPreference())
+  }, [container, columnWidth])
   const onDrag = useCallback((width: number): void => {
     if (container === null) return
-    container.style.setProperty('--dsh-chat-user-width', `${resolveContentWidth(container.offsetWidth, width)}px`)
-  }, [container])
+    container.style.setProperty('--dsh-chat-user-width', `${resolveContentWidth(columnWidth(container), width)}px`)
+  }, [container, columnWidth])
   const onCommit = useCallback((width: number): void => {
-    if (container === null) return
-    localStorage.setItem(WIDTH_PREF_KEY, `${resolveContentWidth(container.offsetWidth, width)}`)
-  }, [container])
+    // A hidden body measures 0; committing then would overwrite the stored width with the floor.
+    if (container === null || container.offsetWidth === 0) return
+    localStorage.setItem(WIDTH_PREF_KEY, `${resolveContentWidth(columnWidth(container), width)}`)
+  }, [container, columnWidth])
   const onEnd = useCallback((): void => {
-    if (container !== null) publishWidths(container, container.offsetWidth)
-  }, [container, publishWidths])
+    if (container !== null) publishWidths(container, columnWidth(container))
+  }, [container, publishWidths, columnWidth])
 
   if (container === null || phase !== 'active') return null
   return (['left', 'right'] as const).map(side => (

@@ -73,6 +73,20 @@ describe('composer control row measurement', () => {
     expect(row.hasAttribute('data-model-compact')).toBe(false)
   })
 
+  it('keeps the last collapse state while the row measures zero width', () => {
+    const { row, sizes, resize, frame } = fixture()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    // A hidden row reports no width; the decision must survive until it is visible again.
+    sizes.row = 0
+    resize()
+    frame()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    sizes.row = 428
+    resize()
+    frame()
+    expect(row.hasAttribute('data-model-compact')).toBe(false)
+  })
+
   it('remeasures changed text while collapsed without a row resize', async () => {
     const { row, label, sizes } = fixture()
     sizes.trailing = 100

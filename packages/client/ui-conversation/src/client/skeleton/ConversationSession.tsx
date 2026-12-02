@@ -133,7 +133,12 @@ export function ConversationSessionHeader({
     const observer = new ResizeObserver((entries) => {
       startTransition(() => {
         for (const entry of entries) {
-          for (const size of entry.borderBoxSize) setVisibleViewLimit(Math.max(1, Math.floor((Math.round(size.inlineSize) - 48) / 120)))
+          for (const size of entry.borderBoxSize) {
+            // A hidden (display:none) header reports a zero inline size. Folding
+            // the tabs to the minimum would lose the kept-alive row's budget.
+            if (size.inlineSize <= 0) continue
+            setVisibleViewLimit(Math.max(1, Math.floor((Math.round(size.inlineSize) - 48) / 120)))
+          }
         }
       })
     })

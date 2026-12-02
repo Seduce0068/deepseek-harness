@@ -63,6 +63,10 @@ export function ConversationContent(props: ConversationContentProps) {
     if (content === null) return
     let width: number | undefined
     seatObserver.current = new ResizeObserver(() => {
+      // A hidden (display:none) scrollport reports a 0x0 box. Publishing those
+      // zeroes would override the CSS variable fallbacks the kept-alive view
+      // relies on, so the last visible measurements stay in force instead.
+      if (scroller.clientWidth === 0 && scroller.clientHeight === 0) return
       scroller.style.setProperty('--dsh-composer-height', `${seat.offsetHeight}px`)
       scroller.style.setProperty(
         '--dsh-conversation-viewport-height',

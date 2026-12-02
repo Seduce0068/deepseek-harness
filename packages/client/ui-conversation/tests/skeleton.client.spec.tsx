@@ -882,6 +882,20 @@ describe('ConversationRoot resident composer', () => {
     expect(b.actionsOwner().entries).toEqual([])
   })
 
+  it('holds the sampled View budget while the header reports zero width and restores it when visible', () => {
+    const viewTabs = ['chat', 'trajectory', 'timeline', 'inspector'].map(id => ({ id, label: id }))
+    const b = mount(sessionSnapshotOf(), undefined, undefined, { viewTabs, entryActions: true })
+    const row = b.view.getByRole('tablist').parentElement!
+    const external = () => within(b.view.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)
+    act(() => { fireResize(row, 480) })
+    expect(external()).toEqual(['chat', 'trajectory', 'timeline'])
+    // A hidden header reports no width; folding to the minimum would lose the kept budget.
+    act(() => { fireResize(row, 0) })
+    expect(external()).toEqual(['chat', 'trajectory', 'timeline'])
+    act(() => { fireResize(row, 1000) })
+    expect(external()).toEqual(viewTabs.map(tab => tab.label))
+  })
+
   it('omits More while the View actions list has no registrations', () => {
     const b = mount(sessionSnapshotOf())
     expect(b.view.getByRole('tablist')).toBeTruthy()
@@ -1024,6 +1038,49 @@ describe('ConversationRoot resident composer', () => {
     }
   })
 
+  it('publishes the measured column only while the body has a visible width', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1200)
+    const b = mount(sessionSnapshotOf())
+    const content = b.view.container.querySelector('[data-conversation-content]') as HTMLElement
+    // The initial delivery skips a hidden body, so a visible one publishes at mount.
+    expect(content.style.getPropertyValue('--dsh-conversation-column-width')).toBe('1200px')
+    // A hidden body reports a zero inline size; the kept column must not be overwritten.
+    act(() => { fireResize(content, 0) })
+    expect(content.style.getPropertyValue('--dsh-conversation-column-width')).toBe('1200px')
+  })
+
+  it('keeps resolving a drag against the last column width while the body is hidden', () => {
+    const b = mount(sessionSnapshotOf())
+    const content = b.view.container.querySelector('[data-conversation-content]') as HTMLElement
+    const handle = b.view.container.querySelector('[data-width-handle="right"]') as HTMLElement
+    Object.defineProperty(content, 'offsetWidth', { value: 1600, configurable: true })
+    act(() => { fireResize(content, 1600) })
+    // The body hides mid-drag: every synchronous read now reports 0.
+    Object.defineProperty(content, 'offsetWidth', { value: 0, configurable: true })
+    const captured = new Set<number>()
+    Object.defineProperties(handle, {
+      setPointerCapture: { configurable: true, value: (pointerId: number) => { captured.add(pointerId) } },
+      releasePointerCapture: { configurable: true, value: (pointerId: number) => { captured.delete(pointerId) } },
+      hasPointerCapture: { configurable: true, value: (pointerId: number) => captured.has(pointerId) },
+    })
+    const frames: FrameRequestCallback[] = []
+    const schedule = vi.spyOn(globalThis, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
+    try {
+      fireEvent.pointerDown(handle, { pointerId: 1, clientX: 800, clientY: 300 })
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 825, clientY: 300 })
+      for (const callback of frames.splice(0)) callback(0)
+      // 25px outward from the kept 1600px column: 880 + 2 × 25, not the 640px floor of a zero column.
+      expect(content.style.getPropertyValue('--dsh-chat-user-width')).toBe('930px')
+      fireEvent.pointerUp(handle, { pointerId: 1, clientX: 825, clientY: 300 })
+      // Hiding must not commit the floor over the stored width, and the kept column survives the drag end.
+      expect(localStorage.getItem('dsh.conversation.contentWidth')).toBeNull()
+      expect(content.style.getPropertyValue('--dsh-conversation-column-width')).toBe('1600px')
+    } finally {
+      schedule.mockRestore()
+    }
+  })
+
   it('changes the width by the pointer travel, not twice it, while the scrollport pads its end for a reserve', () => {
     const b = mount(sessionSnapshotOf())
     const content = b.view.container.querySelector('[data-conversation-content]') as HTMLElement
@@ -1082,6 +1139,34 @@ describe('ConversationRoot resident composer', () => {
     Object.defineProperty(scrollport, 'clientWidth', { value: 993, configurable: true })
     fireResize(seat)
     expect(write.mock.calls).toEqual([['--dsh-conversation-viewport-width', '993px']])
+  })
+
+  it('keeps the published composer measurements while the seat reports a hidden 0×0 box', () => {
+    const b = mount(sessionSnapshotOf())
+    const body = b.view.container.querySelector('[data-conversation-content]') as HTMLElement
+    const scrollport = b.view.container.querySelector('[data-conversation-scroll]') as HTMLElement
+    const seat = b.view.container.querySelector('[data-composer-seat]') as HTMLElement
+    Object.defineProperty(seat, 'offsetHeight', { value: 152, configurable: true })
+    Object.defineProperty(scrollport, 'clientHeight', { value: 480, configurable: true })
+    Object.defineProperty(scrollport, 'clientWidth', { value: 1153, configurable: true })
+    fireResize(seat)
+    expect(scrollport.style.getPropertyValue('--dsh-composer-height')).toBe('152px')
+    // A hidden seat reports a 0×0 box; the last visible measurements must survive.
+    Object.defineProperty(seat, 'offsetHeight', { value: 0, configurable: true })
+    Object.defineProperty(scrollport, 'clientHeight', { value: 0, configurable: true })
+    Object.defineProperty(scrollport, 'clientWidth', { value: 0, configurable: true })
+    fireResize(seat, 0)
+    expect(scrollport.style.getPropertyValue('--dsh-composer-height')).toBe('152px')
+    expect(scrollport.style.getPropertyValue('--dsh-conversation-viewport-height')).toBe('480px')
+    expect(body.style.getPropertyValue('--dsh-conversation-viewport-width')).toBe('1153px')
+    // The box returning republishes every measurement.
+    Object.defineProperty(seat, 'offsetHeight', { value: 180, configurable: true })
+    Object.defineProperty(scrollport, 'clientHeight', { value: 500, configurable: true })
+    Object.defineProperty(scrollport, 'clientWidth', { value: 993, configurable: true })
+    fireResize(seat)
+    expect(scrollport.style.getPropertyValue('--dsh-composer-height')).toBe('180px')
+    expect(scrollport.style.getPropertyValue('--dsh-conversation-viewport-height')).toBe('500px')
+    expect(body.style.getPropertyValue('--dsh-conversation-viewport-width')).toBe('993px')
   })
 
   it('forwards wheel scrolling from a width handle to the transcript', () => {
