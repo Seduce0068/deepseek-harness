@@ -34,11 +34,6 @@ export function clipboardFiles(transfer: DataTransfer): { files: File[]; directo
 }
 
 /**
- * Create the paste router shared by the composers of one plugin instance.
- * Its document listeners exist only while at least one composer is registered.
- * @returns the registration callback injected into each composer.
- */
-/**
  * True when an inline `display: none` on the composer or an ancestor hides it.
  *
  * A paused Conversation sets that inline style on the nodes it hides, so the card stays
@@ -53,6 +48,11 @@ function styleHidden(element: Element): boolean {
   return false
 }
 
+/**
+ * Create the paste router shared by the composers of one plugin instance.
+ * Its document listeners exist only while at least one composer is registered.
+ * @returns the registration callback injected into each composer.
+ */
 export function createComposerFileIntake(): ComposerFileIntake {
   const targets = new Set<ComposerFileIntakeTarget>()
   let focused: ComposerFileIntakeTarget | undefined

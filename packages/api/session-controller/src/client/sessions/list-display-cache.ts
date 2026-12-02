@@ -21,7 +21,10 @@ interface Envelope {
   readonly rows: readonly DisplayRow[]
 }
 
-/** Read a fresh display hint; any failure yields no hint. */
+/**
+ * Read a fresh display hint; any failure yields no hint.
+ * @returns the cached rows while they are within TTL, otherwise undefined.
+ */
 export function readDisplayHint(): readonly DisplayRow[] | undefined {
   try {
     if (typeof localStorage === 'undefined') return undefined
@@ -39,7 +42,10 @@ export function readDisplayHint(): readonly DisplayRow[] | undefined {
   }
 }
 
-/** Save a display hint; failures are ignored (best effort). */
+/**
+ * Save a display hint; failures are ignored (best effort).
+ * @param rows - Display rows to cache for the next cold start.
+ */
 export function writeDisplayHint(rows: readonly DisplayRow[]): void {
   try {
     if (typeof localStorage === 'undefined') return
