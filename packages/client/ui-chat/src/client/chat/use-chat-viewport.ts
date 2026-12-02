@@ -134,6 +134,13 @@ export class ChatViewport {
     if (typeof ResizeObserver !== 'undefined') {
       this.observer = new ResizeObserver((entries) => {
         if (this.elements !== elements) return
+        // A hidden scrollport has no layout box and reports zero size. Zero geometry makes every
+        // near-bottom check true, so it cannot decide scroll positions, landings, or follow intent:
+        // close the history gate and leave this observation to the next nonzero one.
+        if (elements.scroller.clientHeight === 0) {
+          this.historyHeight = 0
+          return
+        }
         // Read while layout is still clean, before this callback writes room or scroll positions. Those writes
         // leave the content height unchanged, so it is also the content this frame paints.
         if (entries.some(entry => entry.target === elements.scroller)) this.historyHeight = elements.scroller.clientHeight
@@ -685,6 +692,8 @@ export class ChatViewport {
     const elements = this.elements
     if (elements === null) return null
     const { list, scroller, composer } = elements
+    // Without a layout box every offset is zero, so no visible row identifies the reader's place.
+    if (scroller.clientHeight === 0) return null
     const viewport = scroller.getBoundingClientRect()
     const bottom = composer?.getBoundingClientRect().top ?? viewport.bottom
     let anchor: HTMLElement | null = null
@@ -733,11 +742,13 @@ export class ChatViewport {
    * @returns the Turn near the reading line, or null while detached or empty.
    */
   readVisibleTurn(metrics = this.metrics()): number | null {
+    // A hidden scrollport has no reading line; report no Turn instead of the first loaded one.
+    if (metrics === null || metrics.height === 0) return null
     const knownTurn = this.observation.landing?.turn
-    if (knownTurn != null && metrics?.top === this.observation.top) return knownTurn
+    if (knownTurn != null && metrics.top === this.observation.top) return knownTurn
     const elements = this.elements
     const first = this.turns[0]
-    if (elements === null || metrics === null || first === undefined) return null
+    if (elements === null || first === undefined) return null
     const line = elements.scroller.getBoundingClientRect().top + Math.min(96, metrics.height * 0.2)
     // Slot anchors use display:contents: measure their rows, not the anchor's empty box.
     const rows = (elements.column.querySelector(':scope > [data-slot="conversation.chat.flow"]') ?? elements.column).children
@@ -962,7 +973,9 @@ export class ChatViewport {
     target: number, metrics: ViewportMetrics, turn: number | null,
     anchor?: { key: string | undefined; top: number },
   ): ViewportLanding | null {
-    if (this.elements === null) return null
+    // A zero-height scrollport has no screen position to land on; report nothing rather than a 0/0
+    // landing that near-bottom checks would mistake for the floor and save as a cleared position.
+    if (this.elements === null || metrics.height === 0) return null
     const top = Math.max(0, Math.min(metrics.floor, target))
     if (top !== metrics.top) this.elements.scroller.scrollTop = top
     const actual = this.elements.scroller.scrollTop

@@ -4,6 +4,13 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { ChatViewport } from '../src/client/chat/use-chat-viewport.ts'
 import { ScrollFollow, scrollMetrics } from '../src/client/chat/use-scroll-follow.ts'
 
+/** A size observation whose only consumed field is the observed target. */
+function resizeEntry(target: Element): ResizeObserverEntry {
+  return {
+    target, contentRect: new DOMRect(), borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+  }
+}
+
 function fixture() {
   const column = document.createElement('div')
   column.dataset.chatFlow = ''
@@ -48,7 +55,7 @@ function fixture() {
   return { column, viewport, group, row, prepend: (height: number) => { prependedHeight += height } }
 }
 
-it('updates history distance only from scrollport size observations before layout writes', () => {
+it('reads the scrollport height before layout writes and answers history distance from the control', () => {
   let resize: ResizeObserverCallback | undefined
   class Observer implements ResizeObserver {
     constructor(callback: ResizeObserverCallback) { resize = callback }
@@ -71,18 +78,90 @@ it('updates history distance only from scrollport size observations before layou
     if (afterWrite) throw new Error('height read after a layout writer')
     return 300
   })
-  const entry: ResizeObserverEntry = { target: h.column, contentRect: new DOMRect(),
-    borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }
+  const entry = resizeEntry(h.column)
   const notify = resize
   const observer = new Observer(() => {})
+  afterWrite = false
   notify?.([entry], observer)
+  expect(afterWrite).toBe(true)
   height.mockClear()
+  afterWrite = false
   notify?.([], observer)
+  // The hidden-geometry guard reads the height for every observation, still before this frame's writers.
+  expect(height).toHaveBeenCalledOnce()
+  expect(afterWrite).toBe(true)
+  height.mockClear()
   vi.spyOn(edge, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -600, 20, 10))
   expect(h.viewport.confirmHistoryStart()).toBe(true)
   vi.spyOn(edge, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -700, 20, 10))
   expect(h.viewport.confirmHistoryStart()).toBe(false)
   expect(height).not.toHaveBeenCalled()
+})
+
+it('closes the history gate and skips layout work on a zero-size observation', () => {
+  let observed: ResizeObserverCallback | undefined
+  class Observer implements ResizeObserver {
+    constructor(callback: ResizeObserverCallback) { observed = callback }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  vi.stubGlobal('ResizeObserver', Observer)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const h = fixture()
+  const notify = observed
+  const edge = document.createElement('div')
+  h.column.prepend(edge)
+  vi.spyOn(edge, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -50, 20, 10))
+  h.viewport.setHistoryEdge(edge)
+  const resize = vi.fn()
+  h.viewport.connect({ scroll: () => {}, scrollEnd: () => {}, resize, interact: () => {} })
+  const observer = new Observer(() => {})
+
+  Object.defineProperties(h.column, {
+    clientHeight: { configurable: true, get: () => 0 },
+    scrollHeight: { configurable: true, get: () => 0 },
+  })
+  notify?.([resizeEntry(h.column)], observer)
+  expect(resize).not.toHaveBeenCalled()
+  expect(h.viewport.confirmHistoryStart()).toBe(false)
+
+  Object.defineProperties(h.column, {
+    clientHeight: { configurable: true, value: 300 },
+    scrollHeight: { configurable: true, value: 2_000 },
+  })
+  notify?.([resizeEntry(h.column)], observer)
+  expect(resize).toHaveBeenCalledOnce()
+  expect(h.viewport.confirmHistoryStart()).toBe(true)
+})
+
+it('captures no reading position and resolves no Turn without a layout box', () => {
+  const h = fixture()
+  const row = h.row(h.column, 'five', 0)
+  row.dataset.chatTurn = '5'
+  h.viewport.updateTurns([{ turn: 5, anchorKey: 'five', prompt: '', response: '' }])
+  h.column.scrollTop = 10
+  expect(h.viewport.capturePosition()?.anchorKey).toBe('five')
+  expect(h.viewport.readVisibleTurn()).toBe(5)
+
+  Object.defineProperties(h.column, {
+    clientHeight: { configurable: true, get: () => 0 },
+    scrollHeight: { configurable: true, get: () => 0 },
+  })
+  expect(h.viewport.capturePosition()).toBeNull()
+  expect(h.viewport.readVisibleTurn()).toBeNull()
+})
+
+it('reports no restored landing without a layout box and writes no offset', () => {
+  const h = fixture()
+  h.row(h.column, 'five', 0)
+  h.column.scrollTop = 25
+  Object.defineProperties(h.column, {
+    clientHeight: { configurable: true, get: () => 0 },
+    scrollHeight: { configurable: true, get: () => 0 },
+  })
+  expect(h.viewport.restore({ anchorKey: 'five', anchorTop: 0, scrollTop: 40 })).toBeNull()
+  expect(h.column.scrollTop).toBe(25)
 })
 
 it('uses the first paging anchor for one-shot history prepending without reading-position lookup', () => {

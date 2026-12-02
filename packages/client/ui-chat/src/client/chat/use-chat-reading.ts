@@ -235,7 +235,8 @@ export class ChatReading {
     this.probeFrame = null
     if (this.pending) return
     const scroll = this.viewport.readScroll()
-    if (scroll === null) return
+    // A hidden scrollport has no reading line: keep the published Turn instead of resolving 0/0.
+    if (scroll === null || scroll.metrics.height === 0) return
     const activeTurn = this.follow.nearBottom(scroll.metrics) ? this.viewport.latestTurn : this.viewport.readVisibleTurn(scroll.metrics)
     this.publish({ ...this.state, initialized: true, activeTurn })
   }
@@ -244,7 +245,8 @@ export class ChatReading {
     if (!this.pending) return
     this.cancelPending()
     const scroll = this.viewport.readScroll()
-    if (scroll === null) return
+    // Without a layout box the sample would read 0/0 as the tail and clear the saved position.
+    if (scroll === null || scroll.metrics.height === 0) return
     const followingTail = this.follow.sample(scroll.metrics, scroll.movedByReader)
     let position: ChatScrollPosition | null = null
     if (!scroll.movedByReader && followingTail) this.followTail()

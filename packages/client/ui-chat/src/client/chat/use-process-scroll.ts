@@ -30,7 +30,12 @@ export function useProcessScroll(
   const sync = useCallback((cause: 'resize' | 'scroll' | 'scrollend') => {
     const body = bodyRef.current
     let next = AT_REST
-    if (body !== null && body.closest('[hidden], [data-group-expanded-mode]') === null) {
+    if (body !== null) {
+      // A group hidden by its own attribute or by a display:none keep-alive ancestor has no layout
+      // box. Zero geometry cannot classify edges or follow intent, so leave both, and any pending
+      // initial position, untouched; the next nonzero observation initializes them.
+      if (body.closest('[hidden], [data-group-expanded-mode]') !== null
+        || (body.clientHeight === 0 && body.scrollHeight === 0)) return
       let metrics = scrollMetrics(body)
       const initial = cause === 'resize' ? initialPosition.current : null
       if (initial !== null) {
