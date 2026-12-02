@@ -17,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ShortcutCommandId, ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { UiConversation } from './conversation/assembly.ts'
+import { KeepAliveSessionViews } from './conversation/residency.ts'
 import { UserText, PlainUserText, SessionReference } from './user-text/UserText.tsx'
 import { sessionReferenceRule } from './user-text/session-reference-rule.ts'
 import { collapseWhitespaceRule, trimWhitespaceRule } from './user-text/whitespace-rules.ts'
@@ -161,6 +162,8 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   const fileUploadLimit = config.maxConcurrentFileUploads
   const workspaceNavigation = ctx.get('uiWorkspace') as WorkspaceNavigation
   const uiConversation = new UiConversation(ctx, sessions)
+  const keepAliveViews = new KeepAliveSessionViews(sessions, ctx.uiSession.mainSession, config.keepAliveViews)
+  ctx.effect(() => keepAliveViews.start(), 'ui-conversation: kept Conversation views')
   uiConversation.userText.register(sessionReferenceRule)
   uiConversation.userText.register(collapseWhitespaceRule)
   uiConversation.userText.register(trimWhitespaceRule)
@@ -344,7 +347,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       'main.conversation': { kind: 'single', scope: 'session-maybe', inject: shellInjected },
     },
     inject: (): ConversationBodyHostInjected => ({
-      hooks: { mainSession: ctx.uiSession.mainSession },
+      hooks: { mainSession: ctx.uiSession.mainSession, keepAliveSessions: keepAliveViews.views },
     }),
   }, ConversationBodyHost)
 

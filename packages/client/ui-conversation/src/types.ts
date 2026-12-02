@@ -8,4 +8,6 @@ export interface ConversationConfig {
   busyEnter: Volatile<BusyEnterBehavior>
   /** Maximum generic-file uploads allowed to run concurrently in browser Workers. */
   maxConcurrentFileUploads: Volatile<number>
+  /** Maximum Conversation bodies kept mounted at once, the main-view Session included. */
+  keepAliveViews: Volatile<number>
 }

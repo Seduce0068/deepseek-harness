@@ -58,6 +58,8 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
     /** A Session whose composer draft holds attachments, kept without its event connection. */
     draft: unknown
+    /** A Conversation body kept mounted (and folded) while another Session holds the main view. */
+    keepAliveViews: unknown
   }
 }
 

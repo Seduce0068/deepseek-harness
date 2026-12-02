@@ -507,7 +507,11 @@ export interface ConversationShellInjected {
 /** Main-view Session identity injected into the root-resident Conversation body host. */
 export interface ConversationBodyHostInjected {
   /** Package-owned main-view Session identity source; absent while no Session holds the main view. */
-  readonly hooks: { readonly mainSession: ObservableSnapshot<SessionId | undefined> }
+  readonly hooks: {
+    readonly mainSession: ObservableSnapshot<SessionId | undefined>
+    /** Session ids whose Conversation body stays mounted, main-view Session first. */
+    readonly keepAliveSessions: ObservableSnapshot<readonly SessionId[]>
+  }
 }
 
 /** Business callbacks injected into the shared Conversation content. */

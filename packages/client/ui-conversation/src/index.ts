@@ -20,6 +20,7 @@ export type Config = ConversationConfig
 export const Config = z.object({
   [BUSY_ENTER_FIELD]: ConversationSettingsFields[BUSY_ENTER_FIELD].volatile(),
   maxConcurrentFileUploads: z.natural().min(1).default(2).volatile(),
+  keepAliveViews: z.natural().min(1).default(1).volatile(),
 })
 
 /** Register browser conversation preferences.
