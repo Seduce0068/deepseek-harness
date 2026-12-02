@@ -1452,11 +1452,14 @@ function renderOutletContent(
     const hasHookContext = opts !== undefined && Object.hasOwn(opts, 'hookContext')
     const hookContext = opts?.hookContext
     // Shadowing kinds abdicate on crash (the cell falls to its next
-    // survivor); chain reports without abdicating — election alternatives
-    // resolve at select time, and retiring a crashed elected entry would
-    // change the static crash face.
+    // survivor) unless the outlet asked for per-occurrence containment; chain
+    // reports without abdicating — election alternatives resolve at select
+    // time, and retiring a crashed elected entry would change the static
+    // crash face.
     const onEntryError = (error: unknown) => {
-      host.reportEntryError(slotKey, entry, error, { abdicate: spec.kind !== 'chain' })
+      host.reportEntryError(slotKey, entry, error, {
+        abdicate: spec.kind !== 'chain' && opts?.crash !== 'occurrence',
+      })
     }
     return spec.scope === 'session'
       ? (

@@ -94,6 +94,8 @@ function makeHost() {
   const subs = new Map<string, Set<() => void>>()
   const live = new Set<StoredEntry>()
   const abdicated = new Set<StoredEntry>()
+  /** Every boundary report the outlet machinery made: the supervision seam without a ledger. */
+  const reports: { key: string; entry: StoredEntry; abdicated: boolean }[] = []
   const storeCache = new Map<StoredEntry, Map<string, StoreInstanceLike>>()
   const list = observable<{ ids: string[] }>({ ids: [] })
   const workspaces = observable<{ ids: string[] }>({ ids: [] })
@@ -156,6 +158,7 @@ function makeHost() {
       return heads
     },
     reportEntryError: (key, entry, _error, info) => {
+      reports.push({ key, entry, abdicated: info.abdicate })
       if (!info.abdicate || abdicated.has(entry)) return
       abdicated.add(entry)
       bump(key)
@@ -193,6 +196,7 @@ function makeHost() {
   }
   return {
     host,
+    reports,
     list,
     workspaces,
     current: {
@@ -273,6 +277,33 @@ const SINGLE_ROOT: DeclaredSpec = { kind: 'single', scope: 'root' }
 const SINGLE_SESSION: DeclaredSpec = { kind: 'single', scope: 'session' }
 const CHAIN_ROOT: DeclaredSpec = { kind: 'chain', scope: 'root' }
 const CHAIN_SESSION: DeclaredSpec = { kind: 'chain', scope: 'session' }
+
+/** Single-slot probe body: local click count, thrown away once its owner arms the failure. */
+function ArmableProbe({ fail }: { fail?: boolean }) {
+  const [clicks, setClicks] = useState(0)
+  if (fail === true) throw new Error('occurrence boom')
+  return <button data-probe onClick={() => { setClicks(n => n + 1) }}>{`clicks:${clicks}`}</button>
+}
+
+/**
+ * One single-slot registration drawn in two outlets (separate parent elements).
+ * Arming re-renders only the second occurrence with failing owner props, and
+ * `crash` reaches both outlets as their dispatch option.
+ */
+function TwoOccurrences({ renderSlot, crash }: {
+  renderSlot: RenderSlotFn
+  crash?: RenderOpts['crash']
+}) {
+  const [armed, setArmed] = useState(false)
+  const opts = crash === undefined ? undefined : { crash }
+  return (
+    <>
+      <main>{renderSlot('k.single', {}, opts)}</main>
+      <aside>{renderSlot('k.single', { fail: armed }, opts)}</aside>
+      <button data-arm onClick={() => { setArmed(true) }}>arm</button>
+    </>
+  )
+}
 
 /** Chain entry literal: top-level select, priority in the options bag (the StoredEntry chain shape). */
 const chainEntryOf = (partial: {
@@ -394,6 +425,50 @@ describe('child outlets and the renderSlot binding', () => {
     spy.mockRestore()
     expect(view.container.textContent).toBe('alive')
     expect(view.container.querySelector('[data-slot-error]')).not.toBeNull()
+  })
+
+  it('contains a single-slot crash to the occurrence that threw (crash: occurrence)', () => {
+    const h = makeHost()
+    h.declare('k.single', SINGLE_ROOT)
+    h.add('k.single', { component: ArmableProbe })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { view } = mountRoot(h, { 'k.single': SINGLE_ROOT },
+      renderSlot => <TwoOccurrences renderSlot={renderSlot} crash="occurrence" />)
+    const good = () => view.container.querySelector<HTMLElement>('main [data-probe]')
+
+    fireEvent.click(good()!)
+    expect(good()?.textContent).toBe('clicks:1')
+    fireEvent.click(view.container.querySelector<HTMLElement>('[data-arm]')!)
+
+    // The failing occurrence alone shows the crash face; the other keeps its DOM and its local state.
+    expect(view.container.querySelector('aside [data-slot-error="k.single"]')).not.toBeNull()
+    expect(good()?.textContent).toBe('clicks:1')
+    expect(h.reports).toHaveLength(1)
+    expect(h.reports[0]!.abdicated).toBe(false)
+
+    fireEvent.click(good()!)
+    expect(good()?.textContent).toBe('clicks:2')
+    spy.mockRestore()
+  })
+
+  it('abdicates a single-slot entry for every occurrence under the default crash policy', () => {
+    const h = makeHost()
+    h.declare('k.single', SINGLE_ROOT)
+    h.add('k.single', { component: ArmableProbe })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { view } = mountRoot(h, { 'k.single': SINGLE_ROOT },
+      renderSlot => <TwoOccurrences renderSlot={renderSlot} />)
+
+    fireEvent.click(view.container.querySelector<HTMLElement>('[data-probe]')!)
+    expect(view.container.querySelector('[data-probe]')?.textContent).toBe('clicks:1')
+    fireEvent.click(view.container.querySelector<HTMLElement>('[data-arm]')!)
+
+    // One report retires the registration from its cell: both occurrences collapse to the dead cell.
+    expect(view.container.querySelectorAll('[data-slot-error="k.single"]')).toHaveLength(2)
+    expect(view.container.querySelector('[data-probe]')).toBeNull()
+    expect(h.reports).toHaveLength(1)
+    expect(h.reports[0]!.abdicated).toBe(true)
+    spy.mockRestore()
   })
 })
 

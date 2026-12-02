@@ -268,6 +268,15 @@ export interface RenderOpts<EntryKey extends string = string> {
   fallback?: ReactNode
   /** Type-erased runtime seat; PropsRenderSlots narrows or removes it per slot declaration. */
   hookContext?: unknown
+  /**
+   * Crash containment for an occurrence of a shadowing slot. `'entry'` (the
+   * default) retires the registration from its cell, so a broken entry cannot
+   * render anywhere and the next priority candidate takes over. `'occurrence'`
+   * keeps the registration and contains the failure to the occurrence that
+   * threw, which is what a slot drawn once per Session needs so one crash does
+   * not discard the other Sessions' mounted state.
+   */
+  readonly crash?: 'entry' | 'occurrence' | undefined
 }
 
 /** renderSlotChain dispatch options. */

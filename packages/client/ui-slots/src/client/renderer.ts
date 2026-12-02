@@ -175,6 +175,10 @@ export interface SlotRendererHost {
    * list) the entry retires from its cell, one-shot, so the next survivor
    * renders; chain and hoc crashes report without abdicating. The registration stays on the
    * ledger either way.
+   *
+   * An outlet rendered with `crash: 'occurrence'` reports multi-occurrence
+   * crashes without abdicating, so the failing occurrence is contained to its
+   * own render position and the entry keeps serving every other occurrence.
    * @param key - slot key the entry rendered under.
    * @param entry - the crashed entry.
    * @param error - the crash cause.
