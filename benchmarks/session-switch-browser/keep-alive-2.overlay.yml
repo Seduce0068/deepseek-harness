@@ -1,0 +1,4 @@
+# Bench-only overlay: ask the Host row for two resident Conversation bodies.
+- id: ui-conversation
+  config:
+    keepAliveViews: 2

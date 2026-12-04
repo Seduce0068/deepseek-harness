@@ -44,6 +44,7 @@ import { PACKAGE_ASSET_SEGMENT, packageAssetMediaType } from './assets.ts'
 import { CLIENT_CHUNK_FILE } from './chunks.ts'
 import { exactPackageSpecifier, parseClientIsolation, parseDshClient, stripClientSuffix } from './client/manifest.ts'
 import { SyncedConfigPublisher } from './config-sync.ts'
+import type { SyncedConfigValues } from '@deepseek-ai/dsh-client-config/types'
 import type {
   ClientIsolation, ClientIsolationFlags, WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease,
 } from './client/manifest.ts'
@@ -745,6 +746,15 @@ export class ClientModuleRegistry extends Service {
    */
   graph(): WebBootGraph {
     return this.composed
+  }
+
+  /**
+   * Test-only: override one row's browser-synced Config and republish the graph.
+   * @param id - graph row id.
+   * @param values - fields merged over the row's published values.
+   */
+  overrideSyncedConfig(id: string, values: SyncedConfigValues): void {
+    this.syncedConfig.override(id, values)
   }
 
   /**

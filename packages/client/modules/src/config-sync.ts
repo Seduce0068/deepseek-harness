@@ -16,6 +16,8 @@ import { hasSyncedFields, syncedValues } from './config-projection.ts'
 export class SyncedConfigPublisher {
   /** Last published values per row; undefined for a plugin without top-level volatile fields. */
   private readonly values = new Map<string, SyncedConfigValues | undefined>()
+  /** Test-only values merged over the published values, keyed by row id. */
+  private readonly overrides = new Map<string, SyncedConfigValues>()
   /**
    * Values the row's schema resolves from an empty Config, served to every non-owner Peer; undefined when the schema
    * declares no top-level volatile field or cannot resolve an empty Config.
@@ -65,6 +67,16 @@ export class SyncedConfigPublisher {
   }
 
   /**
+   * Test-only: publish an override for one row's synced values.
+   * @param id - graph row id.
+   * @param values - fields merged over the row's published values.
+   */
+  override(id: string, values: SyncedConfigValues): void {
+    this.overrides.set(id, values)
+    this.changed()
+  }
+
+  /**
    * Attach current synced values to composed rows, and drop the values of rows that left the graph.
    * @param entries - composed rows.
    * @param records - the registry table, keyed by row id, naming the Loader entry that supplies each row.
@@ -76,7 +88,10 @@ export class SyncedConfigPublisher {
     for (const id of this.defaults.keys()) if (!this.rows.has(id)) this.defaults.delete(id)
     for (const [id, loaderName] of this.rows) this.refresh(id, loaderName)
     return entries.map(({ config: _published, ...row }) => {
-      const config = this.values.get(row.id)
+      const override = this.overrides.get(row.id)
+      const config = override === undefined
+        ? this.values.get(row.id)
+        : { ...(this.values.get(row.id) ?? {}), ...override }
       return config === undefined ? row : { ...row, config }
     })
   }

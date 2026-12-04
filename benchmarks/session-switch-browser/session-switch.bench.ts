@@ -23,6 +23,7 @@
  * recorded medians and their derivation are constants below. A bilingual README is deferred until an authored
  * Chinese counterpart exists, because the documentation gate requires the pair.
  */
+import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { launchWebScaffold, seedSession, watchConsole, webSnapshotMode } from '../../apps/web/tests/scaffold.ts'
@@ -38,6 +39,10 @@ const BODY = '[data-conversation-content]'
 const TAIL = '[data-chat-flow-key^="9:turn-tail"]'
 const COMPOSER = '[data-composer-input][contenteditable="true"]'
 const SESSION_ATTRIBUTE = 'data-conversation-session'
+/** Bench-only overlay that asks the Host row for two resident bodies. */
+const KEEP_ALIVE_OVERLAY = process.env.DSH_BENCH_KEEP_ALIVE === '2'
+  ? fileURLToPath(new URL('./keep-alive-2.overlay.yml', import.meta.url))
+  : undefined
 /**
  * Expected revisit-switch duration on the standard hosted runner class, before variance headroom.
  * Three runs of three browsers on the development machine (AMD Ryzen 5 3600, 12 threads, Linux, headless
@@ -350,7 +355,14 @@ it(`switches between two ${String(HISTORY_TURNS)}-turn Sessions within the budge
   for (let sample = 0; sample < SAMPLES; sample++) {
     const failures: unknown[] = []
     // The scaffold owns a private home, persistence root, and loopback listener for this sample.
-    const scaffold = await launchWebScaffold()
+    const scaffold = await launchWebScaffold(
+      KEEP_ALIVE_OVERLAY === undefined ? undefined : { extraOverlayPath: KEEP_ALIVE_OVERLAY },
+    )
+    if (KEEP_ALIVE_OVERLAY !== undefined) {
+      // The Host row's Config is not the client roster's synced Config; publish
+      // the test-only value through the client module registry.
+      scaffold.ctx.clientModules.overrideSyncedConfig('@deepseek-ai/dsh-client-ui-conversation', { keepAliveViews: 2 })
+    }
     try {
       for (const session of SWITCH_SESSIONS) await seedSession(scaffold, syntheticHistory(session), session.id)
       const browser: Browser = await chromium.launch({ headless: true })
@@ -359,12 +371,17 @@ it(`switches between two ${String(HISTORY_TURNS)}-turn Sessions within the budge
         const consoleWatch = watchConsole(page)
         page.setDefaultTimeout(60_000)
         await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+        console.log('BOOT_KEYS', await page.evaluate(() => Object.keys(globalThis).filter(key => key.includes('BOOT'))))
+        console.log('BOOT_GRAPH', await page.evaluate(() => JSON.stringify((globalThis as Record<string, unknown>).__DSH_BOOT__)?.slice(0, 500)))
         await page.waitForSelector('[class*="frame"]')
         await openWorkspaceGroup(page, first)
         // Visit both Sessions first, so every measured switch is the revisit path a reader takes.
         for (const session of SWITCH_SESSIONS) {
           await page.locator(sessionRow(session)).click()
           await waitForSessionShown(page, session)
+        }
+        if (KEEP_ALIVE_OVERLAY !== undefined) {
+          expect(await page.evaluate(selector => document.querySelectorAll(selector).length, BODY)).toBe(2)
         }
         // The warm-up ends on the second Session; measure back to the first and forward again.
         for (const [index, target] of [first, second].entries()) {
