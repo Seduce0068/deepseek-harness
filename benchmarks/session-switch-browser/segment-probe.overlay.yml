@@ -1,0 +1,5 @@
+# Bench-only: a client probe that only subscribes to public services.
+# No shipped profile carries this row.
+- insert:
+    - id: bench-session-switch-probe
+      name: '@deepseek-ai/dsh-bench-session-switch-probe'

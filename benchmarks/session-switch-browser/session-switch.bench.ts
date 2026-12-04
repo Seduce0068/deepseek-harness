@@ -43,6 +43,9 @@ const SESSION_ATTRIBUTE = 'data-conversation-session'
 const KEEP_ALIVE_OVERLAY = process.env.DSH_BENCH_KEEP_ALIVE === '2'
   ? fileURLToPath(new URL('./keep-alive-2.overlay.yml', import.meta.url))
   : undefined
+/** Bench-only client probe that records retain / fold / release boundaries from public services. */
+const SEGMENT_OVERLAY = fileURLToPath(new URL('./segment-probe.overlay.yml', import.meta.url))
+const SEGMENT_PROBE_ANCHOR = fileURLToPath(new URL('./probe/package.json', import.meta.url))
 /**
  * Expected revisit-switch duration on the standard hosted runner class, before variance headroom.
  * Three runs of three browsers on the development machine (AMD Ryzen 5 3600, 12 threads, Linux, headless
@@ -73,6 +76,13 @@ interface SwitchProbe {
   paintAt: number
 }
 
+/** Public-service boundaries of one switch on the page clock; zero means unobserved. */
+interface SegmentSample {
+  readonly retainAt: number
+  readonly releaseAt: number
+  readonly foldAt: number
+}
+
 /** One measured switch. */
 interface SwitchSample {
   /** Seeded identity of the Session the switch opened. */
@@ -87,6 +97,10 @@ interface SwitchSample {
   readonly paintAfterReadyMs: number
   /** Trusted click → two animation frames after readiness; the budgeted endpoint. */
   readonly e2eMs: number
+  /** Page clock of the trusted click, so segment marks can be compared to it. */
+  readonly clickAt?: number
+  /** Segment boundaries from the bench-only client probe, when it was armed. */
+  readonly segments?: SegmentSample
 }
 
 function expectSwitchWithinBudget(value: number, budget = SWITCH_BUDGET_MS): void {
@@ -131,6 +145,21 @@ async function waitForSessionShown(page: Page, session: SwitchSession): Promise<
     composerSelector: COMPOSER, targetId: session.id, sentinel: session.sentinel,
   })
   await painted(page)
+}
+
+/**
+ * Arm the public-service segment probe for one switch.
+ * @param page - page whose sidebar will receive the click.
+ * @param target - Session the click opens.
+ * @param from - Session currently holding the main view.
+ */
+async function armSegmentsProbe(page: Page, target: SwitchSession, from: SwitchSession): Promise<void> {
+  await page.evaluate(({ id, fromId }) => {
+    const probe = Reflect.get(globalThis, '__dshSegmentProbe') as
+      { arm?: (id: string, from: string) => void } | undefined
+    if (probe?.arm === undefined) throw new Error('segment probe is not mounted')
+    probe.arm(id, fromId)
+  }, { id: target.id, fromId: from.id })
 }
 
 /**
@@ -225,7 +254,12 @@ async function armSwitchProbe(page: Page, target: SwitchSession): Promise<void> 
  * @param from - Session currently rendered, asserted so a no-op click cannot pass as a switch.
  * @returns the measured switch, with the budgeted end-to-end interval and its diagnostics.
  */
-async function measureSwitch(page: Page, target: SwitchSession, from: SwitchSession): Promise<SwitchSample> {
+async function measureSwitch(
+  page: Page,
+  target: SwitchSession,
+  from: SwitchSession,
+  segments = false,
+): Promise<SwitchSample> {
   const row = page.locator(sessionRow(target))
   await row.waitFor()
   const current = await page.evaluate(({ bodySelector, attribute }) => {
@@ -238,6 +272,7 @@ async function measureSwitch(page: Page, target: SwitchSession, from: SwitchSess
     return null
   }, { bodySelector: BODY, attribute: SESSION_ATTRIBUTE })
   expect(current).toBe(from.id)
+  if (segments) await armSegmentsProbe(page, target, from)
   await armSwitchProbe(page, target)
   await row.click()
   await page.waitForFunction(() => {
@@ -250,6 +285,13 @@ async function measureSwitch(page: Page, target: SwitchSession, from: SwitchSess
     if (observed === undefined) throw new Error('switch probe was not installed')
     return observed
   })
+  const segmentSample = segments
+    ? await page.evaluate(() => {
+      const observed = Reflect.get(globalThis, '__dshSegmentProbe') as
+        { sample?: () => SegmentSample | null } | undefined
+      return observed?.sample?.() ?? null
+    })
+    : undefined
   if (!probe.trusted || probe.clickAt === 0 || probe.rowsAt === 0 || probe.composerAt === 0 || probe.paintAt === 0) {
     throw new Error(`switch probe missed a trusted click or readiness: ${JSON.stringify(probe)}`)
   }
@@ -260,8 +302,63 @@ async function measureSwitch(page: Page, target: SwitchSession, from: SwitchSess
     composerMs: probe.composerAt - probe.clickAt,
     paintAfterReadyMs: probe.paintAt - probe.composerAt,
     e2eMs: probe.paintAt - probe.clickAt,
+    ...(segments ? { clickAt: probe.clickAt } : {}),
+    ...(segmentSample === undefined || segmentSample === null ? {} : { segments: segmentSample }),
   }
 }
+
+it('reports the retention, fold, release, commit and paint segments of a revisit switch', async () => {
+  if (webSnapshotMode() !== 'replay') throw new Error('browser benchmarks require keyless replay mode')
+  const [first, second] = SWITCH_SESSIONS
+  if (first === undefined || second === undefined) throw new Error('the lane needs two Sessions')
+  const scaffold = await launchWebScaffold({
+    extraOverlayPath: SEGMENT_OVERLAY,
+    extraInstallAnchors: [SEGMENT_PROBE_ANCHOR],
+  })
+  const browser = await chromium.launch({ headless: true })
+  try {
+    for (const session of SWITCH_SESSIONS) await seedSession(scaffold, syntheticHistory(session), session.id)
+    const page = await newEnglishPage(browser, VIEWPORT_HEIGHT)
+    page.setDefaultTimeout(60_000)
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await page.waitForSelector('[class*="frame"]')
+    await openWorkspaceGroup(page, first)
+    // Visit both first; the measured switch is the revisit path.
+    for (const session of SWITCH_SESSIONS) {
+      await page.locator(sessionRow(session)).click()
+      await waitForSessionShown(page, session)
+    }
+    await page.waitForFunction(() => Reflect.has(globalThis, '__dshSegmentProbe'), undefined, { timeout: 20_000 })
+    // The warm-up ends on the second Session; measure the return to the first.
+    const sample = await measureSwitch(page, first, second, true)
+    const observed = sample.segments
+    if (observed === undefined) throw new Error('segment probe returned no sample')
+    const clickAt = sample.clickAt ?? 0
+    expect(clickAt).toBeGreaterThan(0)
+    expect(observed.retainAt).toBeGreaterThan(clickAt)
+    // A missing fold is legitimate when the body stayed resident; a fold before retain is a probe-order fault.
+    expect(observed.foldAt === 0 || observed.foldAt >= observed.retainAt).toBe(true)
+    const foldBoundary = observed.foldAt === 0 ? observed.retainAt : observed.foldAt
+    const commitBase = observed.releaseAt === 0 ? foldBoundary : observed.releaseAt
+    const commitAt = sample.commitMs === null ? 0 : clickAt + sample.commitMs
+    if (commitAt === 0) throw new Error('switch probe missed the commit')
+    const segmentsMs = {
+      retain: observed.retainAt - clickAt,
+      fold: observed.foldAt === 0 ? null : observed.foldAt - observed.retainAt,
+      release: observed.releaseAt === 0 ? null : observed.releaseAt - foldBoundary,
+      commit: commitAt - commitBase,
+      paint: clickAt + sample.e2eMs - commitAt,
+    }
+    console.log(JSON.stringify({
+      benchmark: 'session-switch-browser/segments',
+      direction: sample.direction,
+      ...segmentsMs,
+      sample,
+    }))
+  } finally {
+    await browser.close()
+  }
+}, 120_000)
 
 it('rejects a revisit switch beyond the recorded budget', () => {
   // Recorded per-direction medians across the three calibration runs named above.
