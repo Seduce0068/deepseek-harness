@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Activity } from 'react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { createDocumentPortal } from '@deepseek-ai/dsh-client-ui-renderer/src/client/document-portal.tsx'
@@ -182,6 +183,41 @@ describe('ContextMeter', () => {
     // Escape.
     openPanel()
     fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('ContextMeter under Activity', () => {
+  const values = {
+    contextPressure: { pressureTokens: 32_000, contextWindow: 128_000 },
+    contextBreakdown: BREAKDOWN,
+  }
+
+  function Harness({ mode }: { mode: 'visible' | 'hidden' }) {
+    return (
+      <Activity mode={mode}>
+        <ContextMeter useProjection={projections(values)} t={t} Portal={Portal} />
+      </Activity>
+    )
+  }
+
+  it('hides its portaled panel while the Activity is hidden', () => {
+    const view = render(<Harness mode="visible" />)
+    fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
+    const panel = view.queryByRole('dialog')!
+    view.rerender(<Harness mode="hidden" />)
+    // React 19 hides portal children through the nearest host instance.
+    expect(panel.style.display).toBe('none')
+  })
+
+  it.fails('does not keep the portaled panel open when the Activity is revealed', () => {
+    const view = render(<Harness mode="visible" />)
+    fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
+    expect(view.queryByRole('dialog')).not.toBeNull()
+    view.rerender(<Harness mode="hidden" />)
+    view.rerender(<Harness mode="visible" />)
+    // Reproduction for PR2 #3: the open state survives the hide and the panel
+    // returns. Flip this to `it` once the owner closes on hide.
     expect(view.queryByRole('dialog')).toBeNull()
   })
 })
