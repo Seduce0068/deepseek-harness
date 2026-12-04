@@ -512,6 +512,13 @@ export interface ConversationBodyHostInjected {
     /** Session ids whose Conversation body stays mounted, main-view Session first. */
     readonly keepAliveSessions: ObservableSnapshot<readonly SessionId[]>
   }
+  /**
+   * Subscribe to a slot entry crash. The body host narrows this to the
+   * `main.conversation` occurrence key so only the crashed Session retries.
+   */
+  readonly onEntryError: (
+    listener: (info: { key: string; occurrenceKey?: string | undefined }) => void,
+  ) => () => void
 }
 
 /** Business callbacks injected into the shared Conversation content. */

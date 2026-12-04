@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
+import { useRef } from 'react'
 import type { ReactElement } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GlobalStandardProps, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -34,24 +35,39 @@ interface ProviderCall {
   readonly empty: boolean
 }
 
+function MountProbe({ id, body, mounts }: { id?: string | undefined; body: string; mounts: Map<string, number> }) {
+  const counted = useRef(false)
+  if (!counted.current) {
+    counted.current = true
+    if (id !== undefined) mounts.set(id, (mounts.get(id) ?? 0) + 1)
+  }
+  return <div data-body={body} />
+}
+
 function bench(main: SessionId | undefined, kept: readonly SessionId[]) {
   const mainStore = createSnapshotStore<SessionId | undefined>(main)
   const keptStore = createSnapshotStore<readonly SessionId[]>(kept)
   const providerCalls: ProviderCall[] = []
-  const slotCalls: { key: string; crash: string | undefined }[] = []
+  const slotCalls: { key: string; crash: string | undefined; occurrenceKey: string | undefined }[] = []
+  const mounts = new Map<string, number>()
+  const errorListeners = new Set<(info: { key: string; occurrenceKey?: string }) => void>()
   const SessionProvider: SessionProviderComponent = ({ sessionId, empty, children }) => {
     providerCalls.push({ sessionId, empty: empty !== undefined })
     return sessionId === undefined ? <>{empty?.() ?? null}</> : <>{children}</>
   }
-  const renderSlot = ((key: string, _owner: object, opts?: { crash?: string }): ReactElement => {
-    slotCalls.push({ key, crash: opts?.crash })
-    return <div data-body={key} />
+  const renderSlot = ((key: string, _owner: object, opts?: { crash?: string; occurrenceKey?: string }): ReactElement => {
+    slotCalls.push({ key, crash: opts?.crash, occurrenceKey: opts?.occurrenceKey })
+    return <MountProbe id={opts?.occurrenceKey} body={key} mounts={mounts} />
   }) as never
   const props: ConversationBodyHostProps = {
     SessionProvider,
     useMainSession: bindSnapshotSelector(mainStore),
     useKeepAliveSessions: bindSnapshotSelector(keptStore),
     renderSlot,
+    onEntryError: (listener) => {
+      errorListeners.add(listener)
+      return () => { errorListeners.delete(listener) }
+    },
     usePanelInfo: selector => selector({ activePanelId: null }),
     useSessions: noSessions,
     useWorkspaces: noWorkspaces,
@@ -63,7 +79,7 @@ function bench(main: SessionId | undefined, kept: readonly SessionId[]) {
     ...responsiveHooks(), ...themeHooks(),
   }
   const view = render(<ConversationBodyHost {...props} />)
-  return { view, providerCalls, slotCalls, mainStore, keptStore }
+  return { view, providerCalls, slotCalls, mainStore, keptStore, mounts, errorListeners }
 }
 
 describe('Conversation body host', () => {
@@ -71,8 +87,25 @@ describe('Conversation body host', () => {
     const b = bench(sid('a'), [sid('a')])
     expect(b.providerCalls).toEqual([{ sessionId: sid('a'), empty: true }])
     // One `main.conversation` entry, addressed by id, with per-occurrence isolation and no wrapper element.
-    expect(b.slotCalls).toEqual([{ key: 'main.conversation', crash: 'occurrence' }])
+    expect(b.slotCalls).toEqual([{ key: 'main.conversation', crash: 'occurrence', occurrenceKey: sid('a') }])
     expect(b.view.container.innerHTML).toBe('<div data-body="main.conversation"></div>')
+  })
+
+  it('retries only the crashed resident body once', () => {
+    const b = bench(sid('b'), [sid('b'), sid('a')])
+    expect(b.mounts.get('b')).toBe(1)
+    expect(b.mounts.get('a')).toBe(1)
+    act(() => {
+      for (const listener of b.errorListeners) listener({ key: 'main.conversation', occurrenceKey: 'a' })
+    })
+    expect(b.mounts.get('a')).toBe(2)
+    expect(b.mounts.get('b')).toBe(1)
+    // A second crash keeps the crash face instead of looping forever.
+    act(() => {
+      for (const listener of b.errorListeners) listener({ key: 'main.conversation', occurrenceKey: 'a' })
+    })
+    expect(b.mounts.get('a')).toBe(2)
+    expect(b.mounts.get('b')).toBe(1)
   })
 
   it('renders every kept body and hides the ones that are not the main view', () => {

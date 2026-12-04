@@ -277,6 +277,13 @@ export interface RenderOpts<EntryKey extends string = string> {
    * not discard the other Sessions' mounted state.
    */
   readonly crash?: 'entry' | 'occurrence' | undefined
+  /**
+   * Identity of the occurrence this outlet renders. Multi-occurrence outlets
+   * pass a stable key (a Session id for `main.conversation`) so an
+   * `onEntryError` listener can recover only the crashed occurrence instead
+   * of remounting every resident body.
+   */
+  readonly occurrenceKey?: string | undefined
 }
 
 /** renderSlotChain dispatch options. */
@@ -1636,14 +1643,24 @@ export class SlotCore {
    * @param error - the crash cause, forwarded to listeners verbatim.
    * @param info - `abdicate`: whether the crash retires the entry from its cell.
    */
-  reportEntryError(key: string, entry: StoredEntry, error: unknown, info: { abdicate: boolean }): void {
+  reportEntryError(
+    key: string,
+    entry: StoredEntry,
+    error: unknown,
+    info: { abdicate: boolean; occurrenceKey?: string | undefined },
+  ): void {
     if (info.abdicate) {
       if (this.abdicated.has(entry)) return
       this.abdicated.add(entry)
       const rec = this.records.get(key)
       if (rec !== undefined) this.markDirty(key, rec)
     }
-    for (const fn of [...this.entryErrorListeners]) fn(key, entry, error, { abdicated: info.abdicate })
+    for (const fn of [...this.entryErrorListeners]) {
+      fn(key, entry, error, {
+        abdicated: info.abdicate,
+        ...(info.occurrenceKey === undefined ? {} : { occurrenceKey: info.occurrenceKey }),
+      })
+    }
   }
 
   /**
@@ -1669,7 +1686,7 @@ export class SlotCore {
     key: string,
     registration: StoredEntry | StoredFactory,
     error: unknown,
-    info: { abdicated: boolean },
+    info: { abdicated: boolean; occurrenceKey?: string | undefined },
   ) => void): () => void {
     this.entryErrorListeners.add(fn)
     return () => { this.entryErrorListeners.delete(fn) }

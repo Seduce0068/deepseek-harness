@@ -95,7 +95,7 @@ function makeHost() {
   const live = new Set<StoredEntry>()
   const abdicated = new Set<StoredEntry>()
   /** Every boundary report the outlet machinery made: the supervision seam without a ledger. */
-  const reports: { key: string; entry: StoredEntry; abdicated: boolean }[] = []
+  const reports: { key: string; entry: StoredEntry; abdicated: boolean; occurrenceKey?: string }[] = []
   const storeCache = new Map<StoredEntry, Map<string, StoreInstanceLike>>()
   const list = observable<{ ids: string[] }>({ ids: [] })
   const workspaces = observable<{ ids: string[] }>({ ids: [] })
@@ -158,7 +158,10 @@ function makeHost() {
       return heads
     },
     reportEntryError: (key, entry, _error, info) => {
-      reports.push({ key, entry, abdicated: info.abdicate })
+      reports.push({
+        key, entry, abdicated: info.abdicate,
+        ...(info.occurrenceKey === undefined ? {} : { occurrenceKey: info.occurrenceKey }),
+      })
       if (!info.abdicate || abdicated.has(entry)) return
       abdicated.add(entry)
       bump(key)
@@ -290,16 +293,20 @@ function ArmableProbe({ fail }: { fail?: boolean }) {
  * Arming re-renders only the second occurrence with failing owner props, and
  * `crash` reaches both outlets as their dispatch option.
  */
-function TwoOccurrences({ renderSlot, crash }: {
+function TwoOccurrences({ renderSlot, crash, occurrenceKeys }: {
   renderSlot: RenderSlotFn
   crash?: RenderOpts['crash']
+  occurrenceKeys?: readonly [string, string]
 }) {
   const [armed, setArmed] = useState(false)
-  const opts = crash === undefined ? undefined : { crash }
+  const opts = (index: 0 | 1): RenderOpts => ({
+    ...(crash === undefined ? {} : { crash }),
+    ...(occurrenceKeys?.[index] === undefined ? {} : { occurrenceKey: occurrenceKeys[index] }),
+  })
   return (
     <>
-      <main>{renderSlot('k.single', {}, opts)}</main>
-      <aside>{renderSlot('k.single', { fail: armed }, opts)}</aside>
+      <main>{renderSlot('k.single', {}, opts(0))}</main>
+      <aside>{renderSlot('k.single', { fail: armed }, opts(1))}</aside>
       <button data-arm onClick={() => { setArmed(true) }}>arm</button>
     </>
   )
@@ -448,6 +455,19 @@ describe('child outlets and the renderSlot binding', () => {
 
     fireEvent.click(good()!)
     expect(good()?.textContent).toBe('clicks:2')
+    spy.mockRestore()
+  })
+
+  it('carries the occurrence key on a contained crash report', () => {
+    const h = makeHost()
+    h.declare('k.single', SINGLE_ROOT)
+    h.add('k.single', { component: ArmableProbe })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { view } = mountRoot(h, { 'k.single': SINGLE_ROOT },
+      renderSlot => <TwoOccurrences renderSlot={renderSlot} crash="occurrence" occurrenceKeys={['left', 'right']} />)
+    fireEvent.click(view.container.querySelector<HTMLElement>('[data-arm]')!)
+    expect(h.reports).toHaveLength(1)
+    expect(h.reports[0]!.occurrenceKey).toBe('right')
     spy.mockRestore()
   })
 

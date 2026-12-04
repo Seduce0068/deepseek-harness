@@ -1,5 +1,5 @@
 /** Root-resident Conversation body host; the main-view Session id selects the body. */
-import { Activity } from 'react'
+import { Activity, useEffect, useState } from 'react'
 import type { ConversationBodyHostProps } from '../contract/slots.ts'
 
 /**
@@ -25,18 +25,46 @@ import type { ConversationBodyHostProps } from '../contract/slots.ts'
  * @returns the id-addressed SessionProvider seats around the Conversation bodies.
  */
 export function ConversationBodyHost({
-  useMainSession, useKeepAliveSessions, SessionProvider, renderSlot,
+  useMainSession, useKeepAliveSessions, SessionProvider, renderSlot, onEntryError,
 }: ConversationBodyHostProps) {
   const sessionId = useMainSession(id => id)
   const kept = useKeepAliveSessions(ids => ids)
+  // One retry per crashed Session. A resident body has no panel switch to
+  // remount it, so its own boundary would otherwise keep the crash face for
+  // the rest of the Session's residency. The epoch changes only the crashed
+  // SessionProvider key; every other body keeps its state.
+  const [retries, setRetries] = useState<ReadonlyMap<string, number>>(() => new Map())
+  useEffect(() => onEntryError(({ key, occurrenceKey }) => {
+    if (key !== 'main.conversation' || occurrenceKey === undefined) return
+    setRetries((previous) => {
+      if ((previous.get(occurrenceKey) ?? 0) >= 1) return previous
+      const next = new Map(previous)
+      next.set(occurrenceKey, 1)
+      return next
+    })
+  }), [onEntryError])
+  const epochOf = (id: string | undefined): number => id === undefined ? 0 : retries.get(id) ?? 0
+  const seatKey = (id: string): string => {
+    const epoch = epochOf(id)
+    return epoch === 0 ? id : `${id}:${epoch}`
+  }
   // The residency precedes the main-view id by one publish; fall back to the id alone so the body never waits for it.
   const sessionIds = sessionId === undefined
     ? []
     : kept.includes(sessionId) ? kept : [sessionId, ...kept]
   if (sessionIds.length <= 1) {
-    const body = renderSlot('main.conversation', {}, { crash: 'occurrence' })
+    const id = sessionIds[0]
+    const body = renderSlot('main.conversation', {}, {
+      crash: 'occurrence',
+      ...(id === undefined ? {} : { occurrenceKey: id }),
+    })
+    const epoch = epochOf(id)
     return (
-      <SessionProvider sessionId={sessionIds[0]} empty={() => body}>
+      <SessionProvider
+        key={id === undefined || epoch === 0 ? undefined : `${id}:${epoch}`}
+        sessionId={id}
+        empty={() => body}
+      >
         {body}
       </SessionProvider>
     )
@@ -44,14 +72,14 @@ export function ConversationBodyHost({
   return (
     <>
       {sessionIds.map((id) => {
-        const body = renderSlot('main.conversation', {}, { crash: 'occurrence' })
+        const body = renderSlot('main.conversation', {}, { crash: 'occurrence', occurrenceKey: id })
         // Every kept body carries the same boundary, so moving the main view only flips its mode and never
         // rebuilds the body.
         const occurrence = <Activity mode={id === sessionId ? 'visible' : 'hidden'}>{body}</Activity>
         const active = id === sessionId
         return (
           <SessionProvider
-            key={id}
+            key={seatKey(id)}
             sessionId={id}
             {...active ? { empty: () => occurrence } : {}}
           >

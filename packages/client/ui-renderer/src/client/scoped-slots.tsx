@@ -1459,6 +1459,7 @@ function renderOutletContent(
     const onEntryError = (error: unknown) => {
       host.reportEntryError(slotKey, entry, error, {
         abdicate: spec.kind !== 'chain' && opts?.crash !== 'occurrence',
+        ...(opts?.occurrenceKey === undefined ? {} : { occurrenceKey: opts.occurrenceKey }),
       })
     }
     return spec.scope === 'session'

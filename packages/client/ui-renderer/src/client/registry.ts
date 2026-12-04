@@ -458,7 +458,7 @@ export class SlotRegistry extends Service {
     key: string,
     registration: StoredEntry | StoredFactory,
     error: unknown,
-    info: { abdicated: boolean },
+    info: { abdicated: boolean; occurrenceKey?: string | undefined },
   ) => void): () => void {
     return this._core.onEntryError(fn)
   }

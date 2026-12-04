@@ -348,6 +348,12 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     },
     inject: (): ConversationBodyHostInjected => ({
       hooks: { mainSession: ctx.uiSession.mainSession, keepAliveSessions: keepAliveViews.views },
+      onEntryError: listener => slots.onEntryError((key, _registration, _error, info) => {
+        listener({
+          key,
+          ...(info.occurrenceKey === undefined ? {} : { occurrenceKey: info.occurrenceKey }),
+        })
+      }),
     }),
   }, ConversationBodyHost)
 

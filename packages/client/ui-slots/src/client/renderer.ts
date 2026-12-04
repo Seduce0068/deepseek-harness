@@ -184,7 +184,12 @@ export interface SlotRendererHost {
    * @param error - the crash cause.
    * @param info - `abdicate`: whether the crash retires the entry from its cell.
    */
-  reportEntryError(key: string, entry: StoredEntry, error: unknown, info: { abdicate: boolean }): void
+  reportEntryError(
+    key: string,
+    entry: StoredEntry,
+    error: unknown,
+    info: { abdicate: boolean; occurrenceKey?: string | undefined },
+  ): void
   /**
    * Report a contained Factory occurrence crash without retiring its shared definition.
    * @param name - Factory name whose occurrence crashed.
