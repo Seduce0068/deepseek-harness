@@ -1734,6 +1734,18 @@ describe('running and lock semantics', () => {
     expect(focused).toEqual([true])
   })
 
+  it('a session switch leaves focus in another editable control', () => {
+    const { view, textarea, props } = bench({ draft: 'line one' })
+    const outside = document.createElement('input')
+    document.body.append(outside)
+    onTestFinished(() => { outside.remove() })
+    outside.focus()
+    const focused = vi.spyOn(textarea, 'focus')
+    act(() => { view.rerender(<InputBar {...props} sessionId={'s2' as SessionId} />) })
+    expect(document.activeElement).toBe(outside)
+    expect(focused).not.toHaveBeenCalled()
+  })
+
   it.each([
     { name: 'iPhone', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/18.6 Mobile/15E148 Safari/604.1', platform: 'iPhone', maxTouchPoints: 5, automatic: false },
     { name: 'Android phone', userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/119.0.0.0 Mobile Safari/537.36', platform: 'Linux armv8l', maxTouchPoints: 0, automatic: false },
@@ -1764,11 +1776,12 @@ describe('running and lock semantics', () => {
     expect(document.activeElement).toBe(automatic ? textarea : outside)
     act(() => { outside.focus() })
     act(() => { view.rerender(<InputBar {...props} sessionId={'s2' as SessionId} />) })
-    expect(document.activeElement).toBe(automatic ? textarea : outside)
+    // A switch never takes focus from another editable control, even on desktop.
+    expect(document.activeElement).toBe(outside)
     act(() => { outside.focus() })
     act(() => { view.rerender(<InputBar {...props} disabled />) })
     act(() => { view.rerender(<InputBar {...props} />) })
-    expect(document.activeElement).toBe(automatic ? textarea : outside)
+    expect(document.activeElement).toBe(outside)
 
     act(() => { outside.focus() })
     fireEvent.mouseDown(view.container.querySelector('[data-composer-card]')!, { button: 0 })

@@ -45,6 +45,22 @@ import css from './InputBar.module.css'
 
 export type InputBarProps = ComposerBarProps<keyof typeof inputBarChildren>
 
+/** True when focus sits in an editable control outside this composer. */
+function focusIsInAnotherEditor(editor: HTMLElement): boolean {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || active === editor || editor.contains(active)) return false
+  return active.matches('input, textarea, [contenteditable="true"]')
+    || active.closest('[contenteditable="true"]') !== null
+}
+
+/** True when an inline `display: none` on the editor or an ancestor hides it. */
+function inlineStyleHidden(element: Element): boolean {
+  for (let node: Element | null | undefined = element; node != null; node = node.parentElement) {
+    if ((node as Partial<HTMLElement>).style?.display === 'none') return true
+  }
+  return false
+}
+
 export const InputBar = memo(function InputBar({
   useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
   retryFileUpload, registerFileIntake,
@@ -194,10 +210,18 @@ export const InputBar = memo(function InputBar({
   }
 
   // Automatic desktop focus restores and reveals the draft selection without
-  // scrolling the conversation.
+  // scrolling the conversation. A resident body re-runs this effect when it
+  // returns from Activity; focus another composer holds is never taken, and a
+  // hidden editor is never focused.
+  const firstFocus = useRef(true)
   useEffect(() => {
+    const first = firstFocus.current
+    firstFocus.current = false
     if (locked || editor === null) return
     if (mobile) return
+    const root = editor.getRootElement()
+    if (root !== null && inlineStyleHidden(root)) return
+    if (!first && root !== null && focusIsInAnotherEditor(root)) return
     focusDraftEditor(editor, revealSelection)
   }, [locked, sessionId, editor, mobile])
 
