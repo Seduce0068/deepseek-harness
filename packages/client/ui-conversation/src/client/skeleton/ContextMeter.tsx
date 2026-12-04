@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/client'
 // Type-only: the `contextPressure` / `contextBreakdown` projection key merges.
 import type {} from '@deepseek-ai/dsh-token-meter/client'
-import { Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Tooltip, useCloseOnReveal, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ComposerBarProps } from '../contract/slots.ts'
 import { contextOccupancy } from '../context-occupancy.ts'
 import css from './ContextMeter.module.css'
@@ -64,6 +64,9 @@ export function ContextMeter({ useProjection, t, Portal }: ContextMeterProps) {
   const available = context !== null
   const anchorName = `--dsh-context-${useId().replace(/[^\w-]/g, '')}`
   useDismissOnOutsidePointer(rootRef, open && available, setOpen, panelRef)
+  // A kept Conversation body hides through inline display while its state
+  // survives; close the portaled panel before the reveal brings it back.
+  useCloseOnReveal(open && available, setOpen)
 
   // A model switch can temporarily remove capacity while this component stays
   // mounted. Close the now-unavailable panel instead of preserving stale UI.

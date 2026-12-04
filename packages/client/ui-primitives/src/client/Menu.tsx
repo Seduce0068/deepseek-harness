@@ -12,6 +12,7 @@ import { focusWithoutRing } from './focus.ts'
 import { touchModality } from './input-modality.ts'
 import { MenuSurface } from './MenuSurface.tsx'
 import { SearchField } from './SearchField.tsx'
+import { isInlineStyleHidden } from './useCloseOnReveal.ts'
 import css from './Menu.module.css'
 
 /** Selectable row (optionally with a nested submenu). */
@@ -324,13 +325,17 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
     let dismissed = false
     const check = (): void => {
       const current = currentAnchor()
-      if (dismissed || (current !== null && current.isConnected && current.closest('[inert], [hidden]') === null)) return
+      if (dismissed
+        || (current !== null && current.isConnected
+          && current.closest('[inert], [hidden]') === null
+          && !isInlineStyleHidden(current))) return
       dismissed = true
       close.current()
     }
     const observer = new MutationObserver(check)
     observer.observe(element.ownerDocument.documentElement, {
-      subtree: true, childList: true, attributes: true, attributeFilter: ['inert', 'hidden'],
+      subtree: true, childList: true, attributes: true,
+      attributeFilter: ['inert', 'hidden', 'style', 'class'],
     })
     check()
     return () => { observer.disconnect() }

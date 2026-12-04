@@ -210,14 +210,13 @@ describe('ContextMeter under Activity', () => {
     expect(panel.style.display).toBe('none')
   })
 
-  it.fails('does not keep the portaled panel open when the Activity is revealed', () => {
+  it('does not keep the portaled panel open when the Activity is revealed', () => {
     const view = render(<Harness mode="visible" />)
     fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
     expect(view.queryByRole('dialog')).not.toBeNull()
     view.rerender(<Harness mode="hidden" />)
     view.rerender(<Harness mode="visible" />)
-    // Reproduction for PR2 #3: the open state survives the hide and the panel
-    // returns. Flip this to `it` once the owner closes on hide.
+    // The owner closes before the reveal paints; the portaled panel must not return.
     expect(view.queryByRole('dialog')).toBeNull()
   })
 })

@@ -25,6 +25,25 @@ it.each(['inert', 'hidden'].flatMap(attribute => [false, true].map(contextual =>
     expect(view.getByTestId('owner').isConnected).toBe(true)
   })
 
+it('closes when an inline display none hides the anchor', async () => {
+  function Fixture() {
+    const [open, setOpen] = useState(true)
+    return (
+      <div data-testid="owner">
+        <Menu open={open} onClose={() => { setOpen(false) }} portal
+          anchor={<button>Open</button>} items={[{ id: 'copy', label: 'Copy' }]} />
+      </div>
+    )
+  }
+  const view = render(<Fixture />)
+  expect(screen.getByRole('menu')).toBeTruthy()
+  await act(async () => {
+    view.getByTestId('owner').style.display = 'none'
+    await Promise.resolve()
+  })
+  expect(screen.queryByRole('menu')).toBeNull()
+})
+
 it('closes when an external anchor leaves the document', async () => {
   const anchor = document.createElement('button')
   const anchorRef = { current: anchor }

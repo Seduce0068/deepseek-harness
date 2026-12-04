@@ -3,7 +3,7 @@
 // the matching dialog surface skin lives in stat-dialog.module.css.
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
-import { useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useCloseOnReveal, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** Open state, refs, and CSS anchor identity for one stat dialog. */
 export interface StatDialogSeat {
@@ -31,6 +31,9 @@ export function useStatDialog(): StatDialogSeat {
   // capture phase lets that click close this dialog before the sibling opens.
   // Escape closes.
   useDismissOnOutsidePointer(rootRef, open, setOpen, panelRef)
+  // A kept Conversation body hides through inline display while its state
+  // survives; close the portaled dialog before the reveal brings it back.
+  useCloseOnReveal(open, setOpen)
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent): void => {

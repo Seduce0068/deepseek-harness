@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Activity } from 'react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type {
   AssistantMessageNode, ChatSnapshot, LegacyConversationSlice, ToolResultNode,
@@ -183,6 +184,19 @@ describe('composer stats pills', () => {
     fireEvent.click(view.getAllByRole('button')[0]!)
     expect(view.getByRole('dialog')).toBeTruthy()
     view.rerender(<StatsPills {...props(source)} usePerformanceUsage={selector => selector('compact')} />)
+    expect(view.queryByRole('dialog')).toBeNull()
+  })
+
+  it('closes its portaled dialog when the Activity hides and reveals', () => {
+    const { source } = makeSource({ nodes: [timedStep()] })
+    function Harness({ mode }: { mode: 'visible' | 'hidden' }) {
+      return <Activity mode={mode}><StatsPills {...props(source)} /></Activity>
+    }
+    const view = render(<Harness mode="visible" />)
+    fireEvent.click(view.getAllByRole('button')[0]!)
+    expect(view.getByRole('dialog')).toBeTruthy()
+    view.rerender(<Harness mode="hidden" />)
+    view.rerender(<Harness mode="visible" />)
     expect(view.queryByRole('dialog')).toBeNull()
   })
 
