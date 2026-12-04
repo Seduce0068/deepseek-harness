@@ -311,10 +311,15 @@ it('reports the retention, fold, release, commit and paint segments of a revisit
   if (webSnapshotMode() !== 'replay') throw new Error('browser benchmarks require keyless replay mode')
   const [first, second] = SWITCH_SESSIONS
   if (first === undefined || second === undefined) throw new Error('the lane needs two Sessions')
+  const samples = Number(process.env.DSH_SEGMENT_SAMPLES ?? '1')
+  if (!Number.isInteger(samples) || samples < 1) throw new Error('DSH_SEGMENT_SAMPLES must be a positive integer')
   const scaffold = await launchWebScaffold({
-    extraOverlayPath: SEGMENT_OVERLAY,
+    extraOverlayPath: KEEP_ALIVE_OVERLAY === undefined ? SEGMENT_OVERLAY : [SEGMENT_OVERLAY, KEEP_ALIVE_OVERLAY],
     extraInstallAnchors: [SEGMENT_PROBE_ANCHOR],
   })
+  if (KEEP_ALIVE_OVERLAY !== undefined) {
+    scaffold.ctx.clientModules.overrideSyncedConfig('@deepseek-ai/dsh-client-ui-conversation', { keepAliveViews: 2 })
+  }
   const browser = await chromium.launch({ headless: true })
   try {
     for (const session of SWITCH_SESSIONS) await seedSession(scaffold, syntheticHistory(session), session.id)
@@ -329,36 +334,62 @@ it('reports the retention, fold, release, commit and paint segments of a revisit
       await waitForSessionShown(page, session)
     }
     await page.waitForFunction(() => Reflect.has(globalThis, '__dshSegmentProbe'), undefined, { timeout: 20_000 })
-    // The warm-up ends on the second Session; measure the return to the first.
-    const sample = await measureSwitch(page, first, second, true)
-    const observed = sample.segments
-    if (observed === undefined) throw new Error('segment probe returned no sample')
-    const clickAt = sample.clickAt ?? 0
-    expect(clickAt).toBeGreaterThan(0)
-    expect(observed.retainAt).toBeGreaterThan(clickAt)
-    // A missing fold is legitimate when the body stayed resident; a fold before retain is a probe-order fault.
-    expect(observed.foldAt === 0 || observed.foldAt >= observed.retainAt).toBe(true)
-    const foldBoundary = observed.foldAt === 0 ? observed.retainAt : observed.foldAt
-    const commitBase = observed.releaseAt === 0 ? foldBoundary : observed.releaseAt
-    const commitAt = sample.commitMs === null ? 0 : clickAt + sample.commitMs
-    if (commitAt === 0) throw new Error('switch probe missed the commit')
-    const segmentsMs = {
-      retain: observed.retainAt - clickAt,
-      fold: observed.foldAt === 0 ? null : observed.foldAt - observed.retainAt,
-      release: observed.releaseAt === 0 ? null : observed.releaseAt - foldBoundary,
-      commit: commitAt - commitBase,
-      paint: clickAt + sample.e2eMs - commitAt,
+    // The warm-up ends on the second Session; alternate the measured direction.
+    const collected: { retain: number; fold: number | null; release: number | null; commit: number; paint: number }[] = []
+    for (let index = 0; index < samples; index++) {
+      const target = index % 2 === 0 ? first : second
+      const from = index % 2 === 0 ? second : first
+      const sample = await measureSwitch(page, target, from, true)
+      const observed = sample.segments
+      if (observed === undefined) throw new Error('segment probe returned no sample')
+      const clickAt = sample.clickAt ?? 0
+      expect(clickAt).toBeGreaterThan(0)
+      expect(observed.retainAt).toBeGreaterThan(clickAt)
+      // A missing fold is legitimate when the body stayed resident; a fold before retain is a probe-order fault.
+      expect(observed.foldAt === 0 || observed.foldAt >= observed.retainAt).toBe(true)
+      const foldBoundary = observed.foldAt === 0 ? observed.retainAt : observed.foldAt
+      const commitBase = observed.releaseAt === 0 ? foldBoundary : observed.releaseAt
+      const commitAt = sample.commitMs === null ? 0 : clickAt + sample.commitMs
+      if (commitAt === 0) throw new Error('switch probe missed the commit')
+      const segmentsMs = {
+        retain: observed.retainAt - clickAt,
+        fold: observed.foldAt === 0 ? null : observed.foldAt - observed.retainAt,
+        release: observed.releaseAt === 0 ? null : observed.releaseAt - foldBoundary,
+        commit: commitAt - commitBase,
+        paint: clickAt + sample.e2eMs - commitAt,
+      }
+      collected.push(segmentsMs)
+      console.log(JSON.stringify({
+        benchmark: 'session-switch-browser/segments',
+        sample: index,
+        direction: sample.direction,
+        ...segmentsMs,
+        raw: sample,
+      }))
+    }
+    const quantile = (values: number[], q: number): number | null => {
+      if (values.length === 0) return null
+      const sorted = values.toSorted((left, right) => left - right)
+      return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * q))]!
+    }
+    const summarize = (key: 'retain' | 'fold' | 'release' | 'commit' | 'paint') => {
+      const values = collected.map(sample => sample[key]).filter((value): value is number => value !== null)
+      return { n: values.length, median: quantile(values, 0.5), p95: quantile(values, 0.95) }
     }
     console.log(JSON.stringify({
-      benchmark: 'session-switch-browser/segments',
-      direction: sample.direction,
-      ...segmentsMs,
-      sample,
+      benchmark: 'session-switch-browser/segments-summary',
+      samples,
+      keepAliveViews: KEEP_ALIVE_OVERLAY === undefined ? 1 : 2,
+      retain: summarize('retain'),
+      fold: summarize('fold'),
+      release: summarize('release'),
+      commit: summarize('commit'),
+      paint: summarize('paint'),
     }))
   } finally {
     await browser.close()
   }
-}, 120_000)
+}, 300_000)
 
 it('rejects a revisit switch beyond the recorded budget', () => {
   // Recorded per-direction medians across the three calibration runs named above.
