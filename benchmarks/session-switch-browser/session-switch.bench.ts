@@ -371,8 +371,6 @@ it(`switches between two ${String(HISTORY_TURNS)}-turn Sessions within the budge
         const consoleWatch = watchConsole(page)
         page.setDefaultTimeout(60_000)
         await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-        console.log('BOOT_KEYS', await page.evaluate(() => Object.keys(globalThis).filter(key => key.includes('BOOT'))))
-        console.log('BOOT_GRAPH', await page.evaluate(() => JSON.stringify((globalThis as Record<string, unknown>).__DSH_BOOT__)?.slice(0, 500)))
         await page.waitForSelector('[class*="frame"]')
         await openWorkspaceGroup(page, first)
         // Visit both Sessions first, so every measured switch is the revisit path a reader takes.
@@ -381,7 +379,13 @@ it(`switches between two ${String(HISTORY_TURNS)}-turn Sessions within the budge
           await waitForSessionShown(page, session)
         }
         if (KEEP_ALIVE_OVERLAY !== undefined) {
-          expect(await page.evaluate(selector => document.querySelectorAll(selector).length, BODY)).toBe(2)
+          // The residency publishes one render after the main-view body, so the
+          // second body arrives asynchronously; wait for the settled count.
+          await page.waitForFunction(
+            selector => document.querySelectorAll(selector).length === 2,
+            BODY,
+            { timeout: 10_000 },
+          )
         }
         // The warm-up ends on the second Session; measure back to the first and forward again.
         for (const [index, target] of [first, second].entries()) {
