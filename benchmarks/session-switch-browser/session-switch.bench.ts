@@ -112,8 +112,12 @@ async function openWorkspaceGroup(page: Page, session: SwitchSession): Promise<v
 /** Wait until the target Session's newest rows and composer are rendered (warm-up only, not timed). */
 async function waitForSessionShown(page: Page, session: SwitchSession): Promise<void> {
   await page.waitForFunction(({ attribute, bodySelector, tailSelector, composerSelector, targetId, sentinel }) => {
-    const body = document.querySelector(`${bodySelector}[${attribute}="${targetId}"]`)
-    if (body === null) return false
+    const visible = (element: Element): boolean =>
+      element instanceof HTMLElement
+      && (element.checkVisibility?.({ checkVisibilityCSS: true }) ?? element.getClientRects().length > 0)
+    const body = [...document.querySelectorAll(`${bodySelector}[${attribute}="${targetId}"]`)]
+      .find(element => visible(element))
+    if (body === undefined) return false
     if (body.querySelectorAll(tailSelector).length === 0) return false
     if (body.querySelector(composerSelector) === null) return false
     return (body.textContent ?? '').includes(sentinel)
@@ -134,8 +138,15 @@ async function armSwitchProbe(page: Page, target: SwitchSession): Promise<void> 
     const probe = { trusted: false, clickAt: 0, commitAt: 0, rowsAt: 0, composerAt: 0, paintAt: 0 }
     Reflect.set(globalThis, '__dshSwitchProbe', probe)
     const rowSelector = '[data-row-key="session:' + targetId + '"]'
+    // A kept body can be present but hidden. Only the visible occurrence proves
+    // the switch; otherwise a resident target would timestamp the commit before
+    // the sidebar click reveals it.
+    const visible = (element: Element): boolean =>
+      element instanceof HTMLElement
+      && (element.checkVisibility?.({ checkVisibilityCSS: true }) ?? element.getClientRects().length > 0)
     const targetBody = (): Element | null =>
-      document.querySelector(bodySelector + '[' + attribute + '="' + targetId + '"]')
+      [...document.querySelectorAll(bodySelector + '[' + attribute + '="' + targetId + '"]')]
+        .find(element => visible(element)) ?? null
     // Only transcript text proves the new Session rendered; the composer mirrors its draft elsewhere.
     const showsSentinel = (root: Element): boolean => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -162,7 +173,14 @@ async function armSwitchProbe(page: Page, target: SwitchSession): Promise<void> 
       if (probe.clickAt === 0 || probe.commitAt !== 0) return
       if (targetBody() !== null) probe.commitAt = performance.now()
     })
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-conversation-session'], childList: true, subtree: true })
+    // Activity hides and reveals a kept body through inline style; the observer
+    // must timestamp the reveal, not only a fresh body's attribute.
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-conversation-session', 'style', 'hidden', 'aria-hidden', 'class'],
+      childList: true,
+      subtree: true,
+    })
     const poll = (): void => {
       if (probe.clickAt === 0) { requestAnimationFrame(poll); return }
       if (probe.commitAt === 0 && targetBody() !== null) probe.commitAt = performance.now()
@@ -205,7 +223,16 @@ async function armSwitchProbe(page: Page, target: SwitchSession): Promise<void> 
 async function measureSwitch(page: Page, target: SwitchSession, from: SwitchSession): Promise<SwitchSample> {
   const row = page.locator(sessionRow(target))
   await row.waitFor()
-  expect(await page.locator(BODY).getAttribute(SESSION_ATTRIBUTE)).toBe(from.id)
+  const current = await page.evaluate(({ bodySelector, attribute }) => {
+    const visible = (element: Element): boolean =>
+      element instanceof HTMLElement
+      && (element.checkVisibility?.({ checkVisibilityCSS: true }) ?? element.getClientRects().length > 0)
+    for (const body of document.querySelectorAll(bodySelector)) {
+      if (visible(body)) return body.getAttribute(attribute)
+    }
+    return null
+  }, { bodySelector: BODY, attribute: SESSION_ATTRIBUTE })
+  expect(current).toBe(from.id)
   await armSwitchProbe(page, target)
   await row.click()
   await page.waitForFunction(() => {
@@ -262,6 +289,54 @@ it('cannot pass a switch that misses the target transcript', async () => {
       const probe = Reflect.get(globalThis, '__dshSwitchProbe') as SwitchProbe | undefined
       return probe !== undefined && probe.paintAt > 0
     }, undefined, { timeout: 300 })).rejects.toThrow('Timeout')
+  } finally {
+    await browser.close()
+  }
+})
+
+it('detects a switch that reveals a kept body', async () => {
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    const target = SWITCH_SESSIONS[0]!
+    const from = SWITCH_SESSIONS[1]!
+    await page.setContent(`
+      <div data-conversation-content data-conversation-session="${from.id}">
+        <div data-chat-flow-key="9:turn-tail"></div>
+        <div data-composer-input contenteditable="true"></div>
+      </div>
+      <div data-conversation-content data-conversation-session="${target.id}" style="display: none">
+        <div data-chat-flow-key="9:turn-tail"></div>
+        <div data-composer-input contenteditable="true"></div>
+        <span id="switch-sentinel"></span>
+      </div>
+      <div data-row-key="session:${target.id}">switch</div>
+    `)
+    await page.evaluate(({ sentinel }) => {
+      document.getElementById('switch-sentinel')!.textContent = sentinel
+    }, { sentinel: target.sentinel })
+    await armSwitchProbe(page, target)
+    await page.evaluate(({ targetId, fromId }) => {
+      const row = document.querySelector(`[data-row-key="session:${targetId}"]`) as HTMLElement
+      row.click()
+      const kept = document.querySelector(
+        `[data-conversation-content][data-conversation-session="${targetId}"]`,
+      ) as HTMLElement
+      const current = document.querySelector(
+        `[data-conversation-content][data-conversation-session="${fromId}"]`,
+      ) as HTMLElement
+      current.style.display = 'none'
+      kept.style.display = ''
+    }, { targetId: target.id, fromId: from.id })
+    await page.waitForFunction(() => {
+      const probe = Reflect.get(globalThis, '__dshSwitchProbe') as SwitchProbe | undefined
+      return probe !== undefined && probe.paintAt > 0
+    }, undefined, { timeout: 5_000 })
+    const probe = await page.evaluate(() => Reflect.get(globalThis, '__dshSwitchProbe') as SwitchProbe)
+    expect(probe.clickAt).toBeGreaterThan(0)
+    expect(probe.commitAt).toBeGreaterThan(probe.clickAt)
+    expect(probe.rowsAt).toBeGreaterThan(0)
+    expect(probe.composerAt).toBeGreaterThan(0)
   } finally {
     await browser.close()
   }
